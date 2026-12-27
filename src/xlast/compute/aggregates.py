@@ -1,9 +1,12 @@
 """Reductions, criteria, and numbered aggregate operations."""
 
+from __future__ import annotations
+
 import math
 import operator
 import re
 import statistics as stats
+from collections.abc import Callable
 from functools import partial
 
 from .values import (
@@ -12,23 +15,29 @@ from .values import (
     NUM,
     VALUE,
     Error,
+    Grid,
+    Numbers,
+    WorksheetFunction,
     column,
     flat,
     grid,
     is_number,
     key,
+    require_number,
     strict_zip,
 )
 
 
-def matches(value, criterion):
+def matches(value: object, criterion: object) -> bool:
     if not isinstance(criterion, str):
         return value == criterion
-    op, expected = re.fullmatch(r"(<=|>=|<>|<|>|=)?(.*)", criterion, re.S).groups()
+    match = re.fullmatch(r"(<=|>=|<>|<|>|=)?(.*)", criterion, re.S)
+    assert match is not None
+    op, expected = match.groups()
     op = op or "="
     if isinstance(value, str):
-        value = key(value)
-        expected = key(expected)
+        value = value.casefold()
+        expected = expected.casefold()
         if op in ("=", "<>") and any(c in expected for c in "*?~"):
             pattern = "".join(
                 (
@@ -46,17 +55,18 @@ def matches(value, criterion):
             expected = float(expected)
         except ValueError:
             return op == "<>"
-    return {
+    comparisons: dict[str, Callable[..., bool]] = {
         "=": operator.eq,
         "<>": operator.ne,
         ">": operator.gt,
         ">=": operator.ge,
         "<": operator.lt,
         "<=": operator.le,
-    }[op](value, expected)
+    }
+    return comparisons[op](value, expected)
 
 
-def conditional(operation, values, *pairs):
+def conditional(operation: str, values: object, *pairs: object) -> Numbers | Error:
     rows = grid(values)
     criteria = pairs[1::2]
     ranges = [grid(r) for r in pairs[::2]]
@@ -76,7 +86,7 @@ def conditional(operation, values, *pairs):
     )
 
 
-def reduce_values(name, *args):
+def reduce_values(name: str, *args: object) -> float | Grid[float] | Error:
     if name == "SUM":
         try:
             args = tuple(
@@ -85,25 +95,25 @@ def reduce_values(name, *args):
             )
         except ValueError:
             return VALUE
-    values = list(flat(*args))
+    items = list(flat(*args))
     if name == "COUNTA":
-        return sum(x is not None for x in values)
+        return sum(x is not None for x in items)
     if name == "COUNTBLANK":
-        return sum(x is None or x == "" for x in values)
+        return sum(x is None or x == "" for x in items)
     if name == "COUNT":
-        return sum(is_number(x) for x in values)
-    for x in values:
+        return sum(is_number(x) for x in items)
+    for x in items:
         if isinstance(x, Error):
             return x
     if name.endswith("A"):
         values = [
             x if is_number(x) else int(x) if isinstance(x, bool) else 0
-            for x in values
+            for x in items
             if x is not None
         ]
         name = name[:-1]
     else:
-        values = [x for x in values if is_number(x)]
+        values = [x for x in items if is_number(x)]
     if not values:
         return 0 if name in ("MAX", "MIN", "SUM", "PRODUCT", "SUMSQ") else DIV
     if name.startswith("MODE"):
@@ -117,7 +127,7 @@ def reduce_values(name, *args):
         return DIV
 
 
-def moment(values, order, population=False):
+def moment(values: list[float], order: int, population: bool = False) -> float:
     n = len(values)
     mean = stats.mean(values)
     deviation = stats.pstdev(values) if population else stats.stdev(values)
@@ -129,18 +139,18 @@ def moment(values, order, population=False):
     return (n * (n + 1) * total / (n - 1) - 3 * (n - 1) ** 2) / ((n - 2) * (n - 3))
 
 
-def average_deviation(values):
+def average_deviation(values: list[float]) -> float:
     mean = stats.mean(values)
     return stats.mean(abs(x - mean) for x in values)
 
 
-def sumproduct(*args):
+def sumproduct(*args: object) -> float | Error:
     rows = grid(args[0])
     if any(
         len(grid(arg)) != len(rows) or len(grid(arg)[0]) != len(rows[0]) for arg in args
     ):
         return VALUE
-    total = 0
+    total: float = 0
     for cells in zip(*map(flat, args)):
         for value in cells:
             if isinstance(value, Error):
@@ -149,7 +159,7 @@ def sumproduct(*args):
     return total
 
 
-REDUCTIONS = {
+REDUCTIONS: dict[str, Callable[[list[float]], float]] = {
     "SUM": sum,
     "PRODUCT": math.prod,
     "MAX": max,
@@ -175,7 +185,7 @@ REDUCTIONS = {
 }
 
 
-def percentile(data, fraction, exclusive=False):
+def percentile(data: object, fraction: float, exclusive: bool = False) -> float | Error:
     values = sorted(x for x in flat(data) if is_number(x))
     index = (
         fraction * (len(values) + 1) - 1 if exclusive else fraction * (len(values) - 1)
@@ -192,7 +202,7 @@ MEDIAN MODE.SNGL LARGE SMALL PERCENTILE.INC QUARTILE.INC PERCENTILE.EXC QUARTILE
 """.split()
 
 
-def aggregate(number, options, *args):
+def aggregate(number: float, options: float, *args: object) -> object:
     if not 1 <= number <= 19 or not 0 <= options <= 7:
         return VALUE
     if options in (2, 3, 6, 7):
@@ -207,13 +217,15 @@ def aggregate(number, options, *args):
     return FUNCTIONS[_AGGREGATES[int(number) - 1]](*args)
 
 
-def subtotal(number, *args):
+def subtotal(number: float, *args: object) -> object:
     if number > 100:
         number -= 100
     return aggregate(number, 4, *args) if 1 <= number <= 11 else VALUE
 
 
-def database(operation, table, field, criteria):
+def database(
+    operation: str, table: Grid[object], field: str | float, criteria: Grid[object]
+) -> object:
     headers = [key(x) for x in table[0]]
     try:
         index = headers.index(key(field)) if isinstance(field, str) else int(field) - 1
@@ -223,7 +235,7 @@ def database(operation, table, field, criteria):
     if not 0 <= index < len(headers):
         return VALUE
 
-    def qualifies(row, conditions):
+    def qualifies(row: list[object], conditions: list[object]) -> bool:
         return all(
             c in (None, "") or matches(row[i], c) for i, c in zip(columns, conditions)
         )
@@ -238,18 +250,18 @@ def database(operation, table, field, criteria):
     return reduce_values(operation, [values])
 
 
-def order_stat(data, n, reverse):
+def order_stat(data: object, n: float, reverse: bool) -> float | Error:
     values = sorted((x for x in flat(data) if is_number(x)), reverse=reverse)
     return values[int(n) - 1] if 1 <= n <= len(values) else NUM
 
 
-def trimmean(data, percent):
+def trimmean(data: Numbers, percent: float) -> float:
     values = sorted(flat(data))
     k = int(len(values) * percent / 2)
     return stats.mean(values[k : len(values) - k])
 
 
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "AGGREGATE": aggregate,
     "SUBTOTAL": subtotal,
     "COUNTIF": lambda a, c: conditional("COUNT", a, a, c),
@@ -261,7 +273,8 @@ FUNCTIONS = {
     "TRIMMEAN": trimmean,
     "LARGE": partial(order_stat, reverse=True),
     "SMALL": partial(order_stat, reverse=False),
-    "PERCENTOF": lambda a, b: reduce_values("SUM", a) / reduce_values("SUM", b),
+    "PERCENTOF": lambda a, b: require_number(reduce_values("SUM", a))
+    / require_number(reduce_values("SUM", b)),
     "SUMPRODUCT": sumproduct,
     "SUMX2MY2": lambda a, b: sum(
         x * x - y * y for x, y in strict_zip(flat(a), flat(b))

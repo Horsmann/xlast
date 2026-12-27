@@ -1,35 +1,55 @@
 """Annuities, cash flows, depreciation, and fixed-income calculations."""
 
+from __future__ import annotations
+
 import math
+from collections.abc import Callable
 from functools import partial
 
-from .dates import days360, shift, yearfrac
+from .dates import days360, shift
+from .dates import yearfrac as date_yearfrac
 from .numeric import rounded
-from .values import NUM, flat, strict_zip
+from .values import (
+    NUM,
+    Error,
+    Numbers,
+    WorksheetFunction,
+    flat,
+    require_number,
+    strict_zip,
+)
 
 
-def annuity(rate, n, due):
+def yearfrac(start: float, end: float, basis: int) -> float:
+    return require_number(date_yearfrac(start, end, basis))
+
+
+def annuity(rate: float, n: float, due: float) -> float:
     return (
         n if rate == 0 else (1 + rate * due) * math.expm1(n * math.log1p(rate)) / rate
     )
 
 
-def payment(rate, n, pv, fv=0, due=0):
-    return -(pv * (1 + rate) ** n + fv) / annuity(rate, n, due)
+def payment(rate: float, n: float, pv: float, fv: float = 0, due: float = 0) -> float:
+    growth: float = (1 + rate) ** n
+    return -(pv * growth + fv) / annuity(rate, n, due)
 
 
-def future(rate, n, pmt, pv=0, due=0):
-    return -pv * (1 + rate) ** n - pmt * annuity(rate, n, due)
+def future(rate: float, n: float, pmt: float, pv: float = 0, due: float = 0) -> float:
+    growth: float = (1 + rate) ** n
+    return -pv * growth - pmt * annuity(rate, n, due)
 
 
-def periods(rate, pmt, pv, fv=0, due=0):
+def periods(rate: float, pmt: float, pv: float, fv: float = 0, due: float = 0) -> float:
     if not rate:
         return -(pv + fv) / pmt
     payments = pmt * (1 + rate * due) / rate
     return math.log((payments - fv) / (payments + pv)) / math.log1p(rate)
 
 
-def interest(rate, period, n, pv, fv=0, due=0):
+def interest(
+    rate: float, period: float, n: float, pv: float, fv: float = 0, due: float = 0
+) -> float | Error:
     if not 1 <= period <= n:
         return NUM
     if period == 1 and due:
@@ -38,15 +58,29 @@ def interest(rate, period, n, pv, fv=0, due=0):
     return rate * future(rate, period - 1, pmt, pv, due) / (1 + rate * due)
 
 
-def principal(rate, period, n, pv, fv=0, due=0):
-    return payment(rate, n, pv, fv, due) - interest(rate, period, n, pv, fv, due)
+def principal(
+    rate: float, period: float, n: float, pv: float, fv: float = 0, due: float = 0
+) -> float:
+    return payment(rate, n, pv, fv, due) - require_number(
+        interest(rate, period, n, pv, fv, due)
+    )
 
 
-def cumulative(fn, rate, n, pv, start, end, due):
-    return sum(fn(rate, k, n, pv, 0, due) for k in range(start, end + 1))
+def cumulative(
+    fn: Callable[[float, int, float, float, float, float], float | Error],
+    rate: float,
+    n: float,
+    pv: float,
+    start: int,
+    end: int,
+    due: float,
+) -> float:
+    return sum(
+        require_number(fn(rate, k, n, pv, 0, due)) for k in range(start, end + 1)
+    )
 
 
-def solve(fn, guess=0.1):
+def solve(fn: Callable[[float], float], guess: float = 0.1) -> float | Error:
     """Newton iteration with a numerical derivative and a rate floor of -1."""
     rate = guess
     for _ in range(100):
@@ -64,34 +98,38 @@ def solve(fn, guess=0.1):
     return NUM
 
 
-def npv(rate, *values):
+def npv(rate: float, *values: Numbers) -> float:
     return sum(v / (1 + rate) ** i for i, v in enumerate(flat(*values), 1))
 
 
-def xnpv(rate, values, dates):
+def xnpv(rate: float, values: Numbers, dates: Numbers) -> float:
     times = list(flat(dates))
-    return sum(
+    total: float = sum(
         v / (1 + rate) ** ((t - times[0]) / 365)
         for v, t in strict_zip(flat(values), times)
     )
+    return total
 
 
-def irr(values, guess=0.1):
+def irr(values: Numbers, guess: float = 0.1) -> float | Error:
     flows = list(flat(values))
     if not min(flows) < 0 < max(flows):
         return NUM
     return solve(lambda r: sum(v / (1 + r) ** k for k, v in enumerate(flows)), guess)
 
 
-def mirr(values, finance, reinvest):
+def mirr(values: Numbers, finance: float, reinvest: float) -> float:
     flows = list(flat(values))
     n = len(flows) - 1
     income = sum(max(0, v) * (1 + reinvest) ** (n - i) for i, v in enumerate(flows))
     cost = sum(max(0, -v) / (1 + finance) ** i for i, v in enumerate(flows))
-    return (income / cost) ** (1 / n) - 1
+    growth: float = (income / cost) ** (1 / n)
+    return growth - 1
 
 
-def declining(cost, salvage, life, period, month=12):
+def declining(
+    cost: float, salvage: float, life: float, period: int, month: int = 12
+) -> float:
     rate = rounded(1 - (salvage / cost) ** (1 / life), 3)
     amount = cost * rate * month / 12
     for i in range(2, period + 1):
@@ -100,10 +138,18 @@ def declining(cost, salvage, life, period, month=12):
     return amount
 
 
-def variable(cost, salvage, life, start, end, factor=2, no_switch=False):
+def variable(
+    cost: float,
+    salvage: float,
+    life: float,
+    start: float,
+    end: float,
+    factor: float = 2,
+    no_switch: bool = False,
+) -> float | Error:
     if not 0 <= start <= end <= life:
         return NUM
-    total = 0
+    total: float = 0
     for i in range(math.ceil(end)):
         amount = min(cost - salvage, cost * factor / life)
         if not no_switch:
@@ -114,8 +160,16 @@ def variable(cost, salvage, life, start, end, factor=2, no_switch=False):
 
 
 def amortize(
-    cost, purchase, first, salvage, period, rate, basis=0, *, accelerated=False
-):
+    cost: float,
+    purchase: float,
+    first: float,
+    salvage: float,
+    period: int,
+    rate: float,
+    basis: int = 0,
+    *,
+    accelerated: bool = False,
+) -> float:
     life = 1 / rate
     if accelerated:
         rate *= 2.5 if life > 6 else 2 if life >= 5 else 1.5 if life >= 3 else 1
@@ -131,7 +185,9 @@ def amortize(
     return amount
 
 
-def coupons(settlement, maturity, frequency, basis=0):
+def coupons(
+    settlement: float, maturity: float, frequency: int, basis: int = 0
+) -> tuple[float, float, float, int, int, int]:
     if frequency not in (1, 2, 4) or settlement >= maturity:
         raise ValueError("Invalid coupon schedule")
     months = 12 // frequency
@@ -154,8 +210,16 @@ def coupons(settlement, maturity, frequency, basis=0):
 
 
 def bond(
-    settlement, maturity, rate, yld, redemption, frequency, basis=0, *, duration=False
-):
+    settlement: float,
+    maturity: float,
+    rate: float,
+    yld: float,
+    redemption: float,
+    frequency: int,
+    basis: int = 0,
+    *,
+    duration: bool = False,
+) -> float:
     accrued, period, left, _, count, _ = coupons(settlement, maturity, frequency, basis)
     payment = 100 * rate / frequency
     discount = 1 + yld / frequency
@@ -163,7 +227,8 @@ def bond(
         return (redemption + payment) / (
             1 + yld * left / period / frequency
         ) - payment * accrued / period
-    price = weighted = 0
+    price: float = 0
+    weighted: float = 0
     for i in range(count):
         t = i + left / period
         cash = (payment + (redemption if i == count - 1 else 0)) / discount**t
@@ -176,18 +241,22 @@ def bond(
     )
 
 
-def duration(s, m, r, y, f, b=0):
+def duration(s: float, m: float, r: float, y: float, f: int, b: int = 0) -> float:
     return bond(s, m, r, y, 100, f, b, duration=True)
 
 
-def maturity_price(s, m, issue, rate, yld, basis=0):
+def maturity_price(
+    s: float, m: float, issue: float, rate: float, yld: float, basis: int = 0
+) -> float:
     return 100 * (
         (1 + yearfrac(issue, m, basis) * rate) / (1 + yearfrac(s, m, basis) * yld)
         - yearfrac(issue, s, basis) * rate
     )
 
 
-def maturity_yield(s, m, issue, rate, price, basis=0):
+def maturity_yield(
+    s: float, m: float, issue: float, rate: float, price: float, basis: int = 0
+) -> float:
     return (
         (1 + yearfrac(issue, m, basis) * rate)
         / (price / 100 + yearfrac(issue, s, basis) * rate)
@@ -195,28 +264,48 @@ def maturity_yield(s, m, issue, rate, price, basis=0):
     ) / yearfrac(s, m, basis)
 
 
-def odd_last(s, m, last, rate, yld, redemption, frequency, basis=0):
+def odd_last(
+    s: float,
+    m: float,
+    last: float,
+    rate: float,
+    yld: float,
+    redemption: float,
+    frequency: int,
+    basis: int = 0,
+) -> float:
     accrued = 100 * rate * yearfrac(last, s, basis)
     final = redemption + 100 * rate * yearfrac(last, m, basis)
     return final / (1 + yld * yearfrac(s, m, basis)) - accrued
 
 
-def odd_first(s, m, issue, first, rate, yld, redemption, frequency, basis=0):
+def odd_first(
+    s: float,
+    m: float,
+    issue: float,
+    first: float,
+    rate: float,
+    yld: float,
+    redemption: float,
+    frequency: int,
+    basis: int = 0,
+) -> float:
     periods = round(yearfrac(first, m, basis) * frequency)
     discount = 1 + yld / frequency
     delay = frequency * yearfrac(s, first, basis)
     value = 100 * rate * yearfrac(issue, first, basis) + redemption / discount**periods
     value += sum(100 * rate / frequency / discount**i for i in range(1, periods + 1))
-    return value / discount**delay - 100 * rate * yearfrac(issue, s, basis)
+    discount_factor: float = discount**delay
+    return value / discount_factor - 100 * rate * yearfrac(issue, s, basis)
 
 
-def dollar(value, fraction, *, decimal):
-    scale = 10 ** math.ceil(math.log10(fraction))
+def dollar(value: float, fraction: float, *, decimal: bool) -> float:
+    scale: float = 10 ** math.ceil(math.log10(fraction))
     whole = math.trunc(value)
     return whole + (value - whole) * (scale / fraction if decimal else fraction / scale)
 
 
-SCALARS = {
+SCALARS: dict[str, WorksheetFunction] = {
     "FV": future,
     "PMT": payment,
     "IPMT": interest,
@@ -277,7 +366,7 @@ for i, name in enumerate(
 ):
     SCALARS[name] = lambda *args, index=i: coupons(*args)[index]
 
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "NPV": npv,
     "XNPV": xnpv,
     "MIRR": mirr,

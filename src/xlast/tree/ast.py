@@ -25,7 +25,7 @@ class Cell:
     column_fixed: bool = field(init=False)
     row_fixed: bool = field(init=False)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self: Cell) -> None:
         match = _ADDRESS.fullmatch(self.address)
         if match is None:
             raise ValueError(f"Expected a cell reference, got {self.address!r}")
@@ -92,7 +92,7 @@ class FunctionCall:
     receiver: typing.Optional[Expression] = None
 
     @property
-    def native_name(self) -> typing.Optional[str]:
+    def native_name(self: FunctionCall) -> typing.Optional[str]:
         """Canonical Excel name, or None for a custom function."""
         name = canonical_name(self.name)
         return name if name in NATIVE_FUNCTIONS else None

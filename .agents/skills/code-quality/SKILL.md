@@ -1,4 +1,3 @@
-
 ---
 name: clean-code-discipline
 description: Enforce strict clean code, minimalism, simplicity, and architectural integrity when writing, modifying, reviewing, debugging, or refactoring software.
@@ -66,6 +65,9 @@ An abstraction must solve an existing problem, not an imagined one.
 
 - Use precise, intention-revealing names.
 - Give every function and class one clear responsibility.
+- Always annotate every parameter and the return type in function
+  and method signatures. In Python, use `-> None` when a function
+  returns no value.
 - Keep functions focused and cohesive.
 - Maintain a consistent level of abstraction within each function.
 - Prefer early returns over deeply nested conditions.

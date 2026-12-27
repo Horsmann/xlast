@@ -43,7 +43,7 @@ def _key(sheet: str, address: str) -> str:
     return f"{sheet}!{cell.column.upper()}{cell.row}"
 
 
-def _flatten(sheets: dict) -> dict[str, object]:
+def _flatten(sheets: dict[str, object]) -> dict[str, object]:
     data = {}
     for sheet, cells in sheets.items():
         if not sheet.strip() or not isinstance(cells, dict):
@@ -60,7 +60,7 @@ def _flatten(sheets: dict) -> dict[str, object]:
     return data
 
 
-def _target(sheets: dict, target: str) -> str:
+def _target(sheets: dict[str, object], target: str) -> str:
     sheet, sep, address = target.rpartition("!")
     if not sep:
         if len(sheets) != 1:
@@ -100,12 +100,12 @@ def _range_refs(area: Range, location: Cell, data: dict[str, object]) -> list[st
     return [key for _, _, key in sorted(matches)]
 
 
-def _cell_ast(data: dict[str, object], root: str) -> dict:
+def _cell_ast(data: dict[str, object], root: str) -> dict[str, object]:
     """Follow static references once per cell, including all branches of a formula."""
     pending = deque([root])
-    cells = {}
+    cells: dict[str, dict[str, object]] = {}
 
-    def encode(node, location):
+    def encode(node: object, location: Cell) -> object:
         if isinstance(node, Cell):
             ref = anchor(node, location)
             pending.append(ref)
@@ -147,8 +147,8 @@ def _cell_ast(data: dict[str, object], root: str) -> dict:
     return {"root": root, "cells": cells}
 
 
-def _json_value(value):
-    if is_dataclass(value):
+def _json_value(value: object) -> dict[str, object]:
+    if is_dataclass(value) and not isinstance(value, type):
         return asdict(value)
     raise TypeError("The formula did not return a JSON value")
 

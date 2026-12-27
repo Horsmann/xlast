@@ -1,24 +1,32 @@
 """Functions that consume references before they are dereferenced."""
 
-import re
+from __future__ import annotations
 
-from ..tree.ast import Cell, FunctionCall, Range
+import re
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from typing import Union
+
+from ..tree.ast import Cell, Expression, FunctionCall, Range
 from ..tree.parser import parse
 from .values import NA, OMITTED, REF, VALUE, column, elementwise, grid
+
+Area = Union[Cell, Range]
+Arguments = tuple[Expression, ...]
+Visit = Callable[[Expression], object]
 
 REFERENCES = set(
     "CELL ROW COLUMN ROWS COLUMNS FORMULATEXT ISFORMULA ISREF ISBLANK INDIRECT OFFSET SHEET SHEETS AREAS".split()
 )
 
 
-def column_number(column):
+def column_number(column: str) -> int:
     number = 0
     for letter in column.upper():
         number = number * 26 + ord(letter) - ord("A") + 1
     return number
 
 
-def column_name(number):
+def column_name(number: int) -> str:
     name = ""
     while number > 0:
         number, remainder = divmod(number - 1, 26)
@@ -34,7 +42,7 @@ def cell_from_key(key: str) -> Cell:
     return Cell(cell)
 
 
-def bounds(area, location):
+def bounds(area: Area, location: Cell) -> tuple[str | None, int, int, int, int]:
     start, end = (area.start, area.end) if isinstance(area, Range) else (area, area)
     sheet = start.sheet_name or location.sheet_name
     if end.sheet_name and end.sheet_name != sheet:
@@ -44,21 +52,23 @@ def bounds(area, location):
     return sheet, top, left, bottom, right
 
 
-def addresses(area, location):
+def addresses(area: Area, location: Cell) -> Iterator[Iterator[str]]:
     sheet, top, left, bottom, right = bounds(area, location)
     prefix = f"{sheet}!" if sheet else ""
     for r in range(top, bottom + 1):
         yield (f"{prefix}{column_name(c)}{r}" for c in range(left, right + 1))
 
 
-def anchor(area, location):
+def anchor(area: Area, location: Cell) -> str:
     sheet, row, col, _, _ = bounds(area, location)
     prefix = f"{sheet}!" if sheet else ""
     return f"{prefix}{column_name(col)}{row}"
 
 
-def indirect(args, visit):
+def indirect(args: Arguments, visit: Visit) -> Area | None:
     text = visit(args[0])
+    if not isinstance(text, str):
+        raise TypeError("Expected a text reference")
     if len(args) > 1 and not visit(args[1]):
         text = re.sub(
             r"R(\d+)C(\d+)", lambda m: column_name(int(m[2])) + m[1], text, flags=re.I
@@ -70,7 +80,7 @@ def indirect(args, visit):
     return area if isinstance(area, (Cell, Range)) else None
 
 
-def offset(args, location, visit):
+def offset(args: Arguments, location: Cell, visit: Visit) -> Area | None:
     area = resolve_area(args[0], location, visit)
     if not isinstance(area, (Cell, Range)):
         return None
@@ -78,6 +88,10 @@ def offset(args, location, visit):
     dr, dc, *size = map(visit, args[1:])
     height = size[0] if size and size[0] is not OMITTED else bottom - top + 1
     width = size[1] if len(size) > 1 and size[1] is not OMITTED else right - left + 1
+    if not isinstance(dr, (int, float, str)) or not isinstance(dc, (int, float, str)):
+        raise TypeError("Expected numeric offsets")
+    if not isinstance(height, (int, float)) or not isinstance(width, (int, float)):
+        raise TypeError("Expected numeric dimensions")
     top += int(dr)
     left += int(dc)
     if min(top, left, height, width) < 1:
@@ -89,7 +103,7 @@ def offset(args, location, visit):
     return Range(start, Cell(f"{column_name(left+int(width)-1)}{top+int(height)-1}"))
 
 
-def resolve_area(area, location, visit):
+def resolve_area(area: Expression, location: Cell, visit: Visit) -> Expression | None:
     if isinstance(area, FunctionCall):
         if area.native_name == "INDIRECT":
             return indirect(area.arguments, visit)
@@ -98,28 +112,42 @@ def resolve_area(area, location, visit):
     return area
 
 
-def reference(name, args, location, data, visit, sheet_names):
+def reference(
+    name: str,
+    args: Arguments,
+    location: Cell,
+    data: Mapping[str, object],
+    visit: Visit,
+    sheet_names: Sequence[str] | None,
+) -> object:
     if name in ("OFFSET", "INDIRECT"):
-        area = (
+        target = (
             offset(args, location, visit) if name == "OFFSET" else indirect(args, visit)
         )
-        return visit(area) if area else REF
+        return visit(target) if target else REF
     arg = args[-1] if args and (name != "CELL" or len(args) > 1) else location
     area = resolve_area(arg, location, visit)
     if area is None:
         return REF
-    is_ref = isinstance(area, (Cell, Range))
     if name == "ISREF":
-        return is_ref
+        return isinstance(area, (Cell, Range))
     if name in ("SHEET", "SHEETS"):
         sheets = sheet_names
         if sheets is None:
             sheets = list(dict.fromkeys(k.rpartition("!")[0] for k in data)) or [""]
         if name == "SHEETS":
             return 1 if args else len(sheets)
-        sheet = bounds(area, location)[0] or "" if is_ref else visit(area)
-        return sheets.index(sheet) + 1 if sheet in sheets else NA
-    if not is_ref:
+        sheet = (
+            bounds(area, location)[0] or ""
+            if isinstance(area, (Cell, Range))
+            else visit(area)
+        )
+        return (
+            sheets.index(sheet) + 1
+            if isinstance(sheet, str) and sheet in sheets
+            else NA
+        )
+    if not isinstance(area, (Cell, Range)):
         if name in ("ROWS", "COLUMNS"):
             rows = grid(visit(area))
             return len(rows) if name == "ROWS" else len(rows[0])
@@ -139,7 +167,7 @@ def reference(name, args, location, data, visit, sheet_names):
         return col if col == end_col else [list(range(col, end_col + 1))]
     if isinstance(area, Range) and name in ("ISBLANK", "ISFORMULA"):
 
-        def check(key):
+        def check(key: str) -> bool:
             value = data.get(key)
             if name == "ISBLANK":
                 return value is None
@@ -155,7 +183,10 @@ def reference(name, args, location, data, visit, sheet_names):
         return value if formula else NA
     if name == "ISBLANK":
         return value is None
-    kind = visit(args[0]).lower()
+    info = visit(args[0])
+    if not isinstance(info, str):
+        raise AttributeError("Expected a CELL information type")
+    kind = info.lower()
     if kind in ("contents", "type") and formula:
         value = visit(area)
     return {

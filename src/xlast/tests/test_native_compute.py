@@ -1,6 +1,7 @@
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 from unittest import TestCase
 
 import pytest
@@ -10,7 +11,7 @@ from xlast.compute import compute
 tc = TestCase()
 
 
-def test_compute_without_site_packages():
+def test_compute_without_site_packages() -> None:
     source = Path(__file__).resolve().parents[2]
     result = subprocess.run(
         [
@@ -34,39 +35,39 @@ def test_compute_without_site_packages():
 @pytest.mark.parametrize(
     "expr", ["BASE(#N/A,2)", "COMBIN(#N/A,2)", "TRIM(#N/A)", "CHOOSE(#N/A,1,2)"]
 )
-def test_error_propagates_through_function(expr):
+def test_error_propagates_through_function(expr: str) -> None:
     tc.assertEqual(9, compute(f"=IFERROR({expr},9)", {}))
 
 
-def test_blank_is_a_supplied_argument():
+def test_blank_is_a_supplied_argument() -> None:
     tc.assertIs(False, compute("=LAMBDA(x,ISOMITTED(x))(A1)", {"A1": None}))
 
 
-def test_array_broadcasting():
+def test_array_broadcasting() -> None:
     tc.assertEqual([[11, 12], [21, 22]], compute("={1,2}+{10;20}", {}))
 
 
-def test_array_errors_are_local():
+def test_array_errors_are_local() -> None:
     tc.assertEqual([[5, 0]], compute("=IFERROR(10/{2,0},0)", {}))
 
 
-def test_nested_reference():
+def test_nested_reference() -> None:
     tc.assertEqual(2, compute('=ROW(OFFSET(INDIRECT("A1"),1,0))', {}))
 
 
-def test_indirect_subtotal_skips_nested_subtotals():
+def test_indirect_subtotal_skips_nested_subtotals() -> None:
     cells = {"A1": 1, "A2": 2, "A3": "=SUBTOTAL(9,A1:A2)"}
     tc.assertEqual(3, compute('=SUBTOTAL(9,INDIRECT("A1:A3"))', cells))
 
 
-def test_circular_reference_in_lambda():
+def test_circular_reference_in_lambda() -> None:
     with tc.assertRaises(ValueError) as error:
         compute("=A1", {"A1": "=MAP({1,2},LAMBDA(x,x+A1))"})
     tc.assertEqual("Circular reference at A1", str(error.exception))
 
 
-def test_provider_error_in_lambda():
-    def unavailable(url):
+def test_provider_error_in_lambda() -> None:
+    def unavailable(url: str) -> NoReturn:
         raise ValueError("Service unavailable")
 
     with tc.assertRaises(ValueError) as error:
@@ -98,7 +99,7 @@ def test_provider_error_in_lambda():
         ("=HSTACK({1;2},{3})", [[1, 3], [2, "#N/A"]]),
     ],
 )
-def test_array_and_aggregate_boundaries(formula, expected):
+def test_array_and_aggregate_boundaries(formula: str, expected: object) -> None:
     tc.assertEqual(expected, compute(formula, {}))
 
 
@@ -117,7 +118,7 @@ def test_array_and_aggregate_boundaries(formula, expected):
         ("=COVARIANCE.S({1,2},{1,2,3})", "#NUM!"),
     ],
 )
-def test_paired_statistics(formula, expected):
+def test_paired_statistics(formula: str, expected: object) -> None:
     tc.assertEqual(expected, compute(formula, {}))
 
 
@@ -135,8 +136,10 @@ def test_paired_statistics(formula, expected):
         ("=FORECAST.ETS(9,{3,6,3,6,3,6,3,6},{1,2,3,4,5,6,7,8},2)", 3),
     ],
 )
-def test_numerical_examples(formula, expected):
-    tc.assertAlmostEqual(expected, compute(formula, {}), places=9)
+def test_numerical_examples(formula: str, expected: float) -> None:
+    result = compute(formula, {})
+    assert isinstance(result, (int, float))
+    tc.assertAlmostEqual(expected, result, places=9)
 
 
 @pytest.mark.parametrize(
@@ -150,5 +153,5 @@ def test_numerical_examples(formula, expected):
         ("=NETWORKDAYS(DATE(2024,1,1),DATE(2024,1,7),{45293;45294})", 3),
     ],
 )
-def test_text_and_date_examples(formula, expected):
+def test_text_and_date_examples(formula: str, expected: object) -> None:
     tc.assertEqual(expected, compute(formula, {}))

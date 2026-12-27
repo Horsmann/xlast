@@ -1,9 +1,14 @@
 """Array construction, slicing and higher-order functions."""
 
+from __future__ import annotations
+
 import math
+import operator
 import random
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from itertools import zip_longest
+from typing import TypeVar, Union, cast
 
 from .values import (
     CALC,
@@ -12,7 +17,12 @@ from .values import (
     OMITTED,
     REF,
     VALUE,
+    Array,
     Error,
+    Grid,
+    Numbers,
+    Omitted,
+    WorksheetFunction,
     broadcast,
     column,
     flat,
@@ -22,14 +32,24 @@ from .values import (
     transpose,
 )
 
+T = TypeVar("T")
+Label = TypeVar("Label", bound=Union[str, float])
 
-def makearray(rows, columns, fn):
+
+def makearray(
+    rows: float, columns: float, fn: Callable[[int, int], T]
+) -> Grid[T] | Error:
     if min(rows, columns) < 1:
         return VALUE
     return [[fn(i + 1, j + 1) for j in range(int(columns))] for i in range(int(rows))]
 
 
-def sequence(rows=1, columns=1, start=1, step=1):
+def sequence(
+    rows: float | Omitted = 1,
+    columns: float | Omitted = 1,
+    start: float | Omitted = 1,
+    step: float | Omitted = 1,
+) -> Grid[float] | Error:
     rows, columns, start, step = [
         1 if x is OMITTED else x for x in (rows, columns, start, step)
     ]
@@ -38,20 +58,33 @@ def sequence(rows=1, columns=1, start=1, step=1):
     )
 
 
-def randarray(rows=1, columns=1, minimum=0, maximum=1, whole=False):
+def randarray(
+    rows: float | Omitted = 1,
+    columns: float | Omitted = 1,
+    minimum: float | Omitted = 0,
+    maximum: float | Omitted = 1,
+    whole: bool = False,
+) -> Grid[float] | Error:
     rows, columns, minimum, maximum = [
         d if x is OMITTED else x
         for x, d in zip((rows, columns, minimum, maximum), (1, 1, 0, 1))
     ]
     if whole:
-        minimum, maximum = math.ceil(minimum), math.floor(maximum)
+        lower, upper = math.ceil(minimum), math.floor(maximum)
+        if upper < lower:
+            return VALUE
+        return makearray(rows, columns, lambda i, j: random.randint(lower, upper))
     if maximum < minimum:
         return VALUE
-    draw = random.randint if whole else random.uniform
-    return makearray(rows, columns, lambda i, j: draw(minimum, maximum))
+    return makearray(rows, columns, lambda i, j: random.uniform(minimum, maximum))
 
 
-def index(array, row, column=None, area=1):
+def index(
+    array: object,
+    row: float | Omitted,
+    column: float | Omitted | None = None,
+    area: float = 1,
+) -> Grid[object] | Error:
     rows = grid(array)
     if area != 1:
         return REF
@@ -68,7 +101,7 @@ def index(array, row, column=None, area=1):
     return [line[c - 1 : c] if c else line[:] for line in selected]
 
 
-def select(array, include, empty=CALC):
+def select(array: object, include: object, empty: object = CALC) -> object:
     rows = grid(array)
     flags = list(flat(include))
     for flag in flags:
@@ -85,7 +118,9 @@ def select(array, include, empty=CALC):
     return VALUE
 
 
-def trimrange(array, rows=3, columns=3):
+def trimrange(
+    array: object, rows: float = 3, columns: float = 3
+) -> Grid[object] | Error:
     result = grid(array)
     for mode in rows, columns:
         filled = [i for i, row in enumerate(result) if any(x is not None for x in row)]
@@ -97,8 +132,14 @@ def trimrange(array, rows=3, columns=3):
     return result
 
 
-def slice_array(array, rows, columns=OMITTED, *, drop=False):
-    def span(n):
+def slice_array(
+    array: object,
+    rows: float | Omitted,
+    columns: float | Omitted = OMITTED,
+    *,
+    drop: bool = False,
+) -> Grid[object] | Error:
+    def span(n: float | Omitted) -> slice:
         if n is OMITTED or drop and n == 0:
             return slice(None)
         if n == 0:
@@ -109,7 +150,12 @@ def slice_array(array, rows, columns=OMITTED, *, drop=False):
     return result if result and result[0] else CALC
 
 
-def expand(array, rows, columns=OMITTED, pad=NA):
+def expand(
+    array: object,
+    rows: float | Omitted,
+    columns: float | Omitted = OMITTED,
+    pad: object = NA,
+) -> Grid[object] | Error:
     data = grid(array)
     height = len(data) if rows is OMITTED else int(rows)
     width = len(data[0]) if columns is OMITTED else int(columns)
@@ -120,18 +166,18 @@ def expand(array, rows, columns=OMITTED, pad=NA):
     ]
 
 
-def stack(*arrays):
+def stack(*arrays: object) -> Grid[object]:
     rows = [row for a in arrays for row in grid(a)]
     width = max(map(len, rows))
     return [row + [NA] * (width - len(row)) for row in rows]
 
 
-def wrap(data, count, pad=NA):
+def wrap(data: object, count: float, pad: object = NA) -> Grid[object]:
     cells = flat(data)
     return [list(row) for row in zip_longest(*[cells] * int(count), fillvalue=pad)]
 
 
-def vector(data, ignore=0, by_column=False):
+def vector(data: object, ignore: int = 0, by_column: bool = False) -> list[object]:
     return [
         v
         for v in flat(transpose(data) if by_column else data)
@@ -139,31 +185,43 @@ def vector(data, ignore=0, by_column=False):
     ]
 
 
-def unique(data, by_column=False, once=False):
+def unique(data: object, by_column: bool = False, once: bool = False) -> Grid[object]:
     rows = transpose(data) if by_column else grid(data)
     counts = Counter(map(tuple, rows))
     result = [list(r) for r, n in counts.items() if not once or n == 1]
     return transpose(result) if by_column else result
 
 
-def sort(data, index=1, order=1, by_column=False):
+def sort_key(value: object) -> str | float:
+    return cast(Union[str, float], key(value))
+
+
+def sort(
+    data: object, index: float = 1, order: float = 1, by_column: bool = False
+) -> Grid[object]:
     rows = transpose(data) if by_column else grid(data)
-    result = sorted(rows, key=lambda r: key(r[int(index) - 1]), reverse=order < 0)
+    result = sorted(rows, key=lambda r: sort_key(r[int(index) - 1]), reverse=order < 0)
     return transpose(result) if by_column else result
 
 
-def sortby(data, *args):
+def sortby(data: object, *args: object) -> Grid[object]:
     rows = grid(data)
     indices = list(range(len(rows)))
     for i in reversed(range(0, len(args), 2)):
-        keys = list(map(key, flat(args[i])))
-        indices.sort(
-            key=keys.__getitem__, reverse=i + 1 < len(args) and args[i + 1] < 0
-        )
+        keys = list(map(sort_key, flat(args[i])))
+        order = args[i + 1] if i + 1 < len(args) else 1
+        if not isinstance(order, (int, float)):
+            raise TypeError("Expected a numeric sort order")
+        indices.sort(key=keys.__getitem__, reverse=order < 0)
     return [rows[i] for i in indices]
 
 
-def fold(initial, array, fn, scan=False):
+def fold(
+    initial: object,
+    array: object,
+    fn: Callable[[object, object], object],
+    scan: bool = False,
+) -> object:
     result = []
     acc = initial
     for row in grid(array):
@@ -176,7 +234,14 @@ def fold(initial, array, fn, scan=False):
     return result if scan else acc
 
 
-def groupby(labels, data, fn, headers=0, totals=0, order=1):
+def groupby(
+    labels: Array[Label],
+    data: object,
+    fn: Callable[[object], object],
+    headers: int = 0,
+    totals: int = 0,
+    order: int = 1,
+) -> Grid[object]:
     groups = defaultdict(list)
     for label, value in strict_zip(flat(labels), flat(data)):
         groups[label].append(value)
@@ -189,12 +254,21 @@ def groupby(labels, data, fn, headers=0, totals=0, order=1):
     return rows
 
 
-def pivotby(labels, columns, data, fn, headers=0, row_totals=0, order=1, col_totals=0):
+def pivotby(
+    labels: Array[Label],
+    columns: Array[Label],
+    data: object,
+    fn: Callable[[object], object],
+    headers: int = 0,
+    row_totals: int = 0,
+    order: int = 1,
+    col_totals: int = 0,
+) -> Grid[object]:
     groups = defaultdict(list)
     for r, c, v in strict_zip(flat(labels), flat(columns), flat(data)):
         groups[r, c].append(v)
     keys = sorted(set(flat(columns)))
-    result = [["", *keys]]
+    result: Grid[object] = [["", *keys]]
     for r in sorted(set(flat(labels)), reverse=order < 0):
         result.append(
             [r, *[fn(column(groups[r, c])) if (r, c) in groups else None for c in keys]]
@@ -202,62 +276,68 @@ def pivotby(labels, columns, data, fn, headers=0, row_totals=0, order=1, col_tot
     return result
 
 
-def match(value, lookup, mode=0, search=1):
+def match(value: object, lookup: object, mode: int = 0, search: int = 1) -> int | Error:
     keys = list(map(key, flat(lookup)))
     target = key(value)
+    compare: Callable[..., bool] = operator.lt if mode == -1 else operator.gt
     indices = range(len(keys))
     if search < 0:
-        indices = reversed(indices)
+        indices = indices[::-1]
     nearest = None
     for i in indices:
         if keys[i] == target:
             return i + 1
         if (
-            mode == -1
-            and keys[i] < target
-            and (nearest is None or keys[i] > keys[nearest])
-        ):
-            nearest = i
-        if (
-            mode == 1
-            and keys[i] > target
-            and (nearest is None or keys[i] < keys[nearest])
+            mode in (-1, 1)
+            and compare(keys[i], target)
+            and (nearest is None or compare(keys[nearest], keys[i]))
         ):
             nearest = i
     return NA if nearest is None else nearest + 1
 
 
-def xlookup(value, lookup, result, missing=NA, mode=0, search=1):
+def xlookup(
+    value: object,
+    lookup: object,
+    result: object,
+    missing: object = NA,
+    mode: int = 0,
+    search: int = 1,
+) -> object:
     pos = match(value, lookup, mode, search)
-    if pos == NA:
+    if isinstance(pos, Error):
         return NA if missing is OMITTED else missing
     return index(result, 0, pos) if len(grid(lookup)) == 1 else index(result, pos, 0)
 
 
-def vlookup(value, table, col, approx=True):
+def vlookup(
+    value: object, table: object, col: float, approx: bool = True
+) -> Grid[object] | Error:
     rows = grid(table)
     pos = match(value, column(r[0] for r in rows), -1 if approx else 0)
-    return NA if pos == NA else index(rows, pos, col)
+    return NA if isinstance(pos, Error) else index(rows, pos, col)
 
 
-def lookup(value, lookup, result=None):
+def lookup(value: object, lookup: object, result: object | None = None) -> object:
     pos = match(value, lookup, -1)
     return (
-        NA if pos == NA else list(flat(lookup if result is None else result))[pos - 1]
+        NA
+        if isinstance(pos, Error)
+        else list(flat(lookup if result is None else result))[pos - 1]
     )
 
 
-def identity(n):
+def identity(n: int) -> Grid[int]:
     return [[int(i == j) for j in range(n)] for i in range(n)]
 
 
-def eliminate(data, inverse=False):
+def eliminate(data: Numbers, inverse: bool = False) -> float | Grid[float] | Error:
     rows = grid(data)
     n = len(rows)
     if n != len(rows[0]):
         return VALUE
-    work = [r + unit for r, unit in zip(rows, identity(n))]
-    det = 1
+    work: Grid[float] = [[*r, *unit] for r, unit in zip(rows, identity(n))]
+    det: float = 1
     for i in range(n):
         pivot = max(range(i, n), key=lambda j: abs(work[j][i]))
         if not work[pivot][i]:
@@ -273,14 +353,14 @@ def eliminate(data, inverse=False):
     return [r[n:] for r in work] if inverse else det
 
 
-def mmult(left, right):
+def mmult(left: Numbers, right: Numbers) -> Grid[float] | Error:
     rows, cols = grid(left), transpose(right)
     if len(rows[0]) != len(cols[0]):
         return VALUE
     return [[sum(x * y for x, y in zip(row, col)) for col in cols] for row in rows]
 
 
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "SEQUENCE": sequence,
     "RANDARRAY": randarray,
     "MAKEARRAY": makearray,

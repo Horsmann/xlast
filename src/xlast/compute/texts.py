@@ -1,5 +1,7 @@
 """Text, formatting, and currency functions."""
 
+from __future__ import annotations
+
 import re
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
@@ -7,10 +9,22 @@ from urllib.parse import quote
 from xml.etree import ElementTree
 
 from .entities import PhoneticText
-from .values import NA, OMITTED, VALUE, column, flat, grid, text
+from .values import (
+    NA,
+    OMITTED,
+    VALUE,
+    Error,
+    Grid,
+    Omitted,
+    WorksheetFunction,
+    column,
+    flat,
+    grid,
+    text,
+)
 
 
-def dollar(value, decimals=2):
+def dollar(value: float, decimals: float = 2) -> str:
     digits = int(decimals)
     number = Decimal(str(value)).quantize(
         Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP
@@ -19,7 +33,7 @@ def dollar(value, decimals=2):
     return f"({text})" if number < 0 else text
 
 
-def full_width(text):
+def full_width(text: str) -> str:
     return "".join(
         chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else "　" if c == " " else c
         for c in unicodedata.normalize("NFKC", text)
@@ -51,7 +65,13 @@ _RATES = {
 }
 
 
-def euroconvert(value, source, target, full_precision=False, triangulation=None):
+def euroconvert(
+    value: float,
+    source: str,
+    target: str,
+    full_precision: bool = False,
+    triangulation: float | None = None,
+) -> float | Error:
     source, target = source.upper(), target.upper()
     if source not in _RATES or target not in _RATES:
         return VALUE
@@ -73,7 +93,7 @@ def euroconvert(value, source, target, full_precision=False, triangulation=None)
     )
 
 
-def filterxml(xml, path):
+def filterxml(xml: str, path: str) -> Grid[str] | Error:
     if "<!DOCTYPE" in xml:
         return VALUE
     try:
@@ -91,10 +111,10 @@ def filterxml(xml, path):
     return column("".join(node.itertext()) for node in nodes) or VALUE
 
 
-def bahttext(value):
+def bahttext(value: float) -> str:
     digits = "ศูนย์ หนึ่ง สอง สาม สี่ ห้า หก เจ็ด แปด เก้า".split()
 
-    def words(n):
+    def words(n: int) -> str:
         if n >= 1000000:
             whole, rest = divmod(n, 1000000)
             return words(whole) + "ล้าน" + (words(rest) if rest else "")
@@ -121,11 +141,11 @@ def bahttext(value):
     )
 
 
-def value_text(x, mode=0):
+def value_text(x: object, mode: int = 0) -> str:
     return '"' + x.replace('"', '""') + '"' if mode and isinstance(x, str) else text(x)
 
 
-def array_text(data, mode=0):
+def array_text(data: object, mode: int = 0) -> str:
     if not mode:
         return ", ".join(map(text, flat(data)))
     return (
@@ -135,7 +155,7 @@ def array_text(data, mode=0):
     )
 
 
-def fixed(value, places=2, plain=False):
+def fixed(value: float, places: float = 2, plain: bool = False) -> str:
     digits = int(places)
     number = Decimal(str(value)).quantize(
         Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP
@@ -143,7 +163,7 @@ def fixed(value, places=2, plain=False):
     return format(number, ("" if plain else ",") + f".{max(0,digits)}f")
 
 
-def formatted(value, pattern):
+def formatted(value: float, pattern: str) -> str:
     if pattern.lower() in ("yyyy-mm-dd", "mm/dd/yyyy", "dd/mm/yyyy"):
         from .dates import day
 
@@ -163,12 +183,12 @@ def formatted(value, pattern):
     return ("$" if "$" in pattern else "") + result + ("%" if percent else "")
 
 
-def find(needle, string, start=1):
+def find(needle: str, string: str, start: float = 1) -> int | Error:
     i = string.find(needle, int(start) - 1)
     return i + 1 if i >= 0 else VALUE
 
 
-def substitute(s, old, new, n=None):
+def substitute(s: str, old: str, new: str, n: float | None = None) -> str:
     if n is None:
         return s.replace(old, new)
     parts = s.split(old, int(n))
@@ -177,8 +197,15 @@ def substitute(s, old, new, n=None):
     return old.join(parts[:-1]) + new + parts[-1]
 
 
-def split(s, col, row=None, ignore=False, mode=0, pad=NA):
-    rows = s.split(row) if row not in (OMITTED, None) else [s]
+def split(
+    s: str,
+    col: str | Omitted,
+    row: str | Omitted | None = None,
+    ignore: bool = False,
+    mode: int = 0,
+    pad: object = NA,
+) -> Grid[object]:
+    rows = [s] if row is OMITTED or row is None else s.split(row)
     data = [
         [v for v in (r.split(col) if col is not OMITTED else [r]) if v or not ignore]
         for r in rows
@@ -187,7 +214,16 @@ def split(s, col, row=None, ignore=False, mode=0, pad=NA):
     return [r + [pad] * (width - len(r)) for r in data]
 
 
-def portion(s, delimiter, n=1, match=0, end=False, missing=NA, *, after):
+def portion(
+    s: str,
+    delimiter: str,
+    n: int = 1,
+    match: int = 0,
+    end: bool = False,
+    missing: object = NA,
+    *,
+    after: bool,
+) -> object:
     hits = list(re.finditer(re.escape(delimiter), s, re.I if match else 0))
     if not n or abs(n) > len(hits):
         return missing
@@ -195,7 +231,9 @@ def portion(s, delimiter, n=1, match=0, end=False, missing=NA, *, after):
     return s[found.end() :] if after else s[: found.start()]
 
 
-def regexextract(s, pattern, mode=0, case=0):
+def regexextract(
+    s: str, pattern: str, mode: int = 0, case: int = 0
+) -> str | Grid[str | None] | Error:
     found = list(re.finditer(pattern, s, re.I if case else 0))
     if not found:
         return NA
@@ -204,15 +242,16 @@ def regexextract(s, pattern, mode=0, case=0):
     return [list(found[0].groups())] if mode == 2 else found[0].group()
 
 
-def numeric(s, decimal=".", group=","):
+def numeric(s: str, decimal: str = ".", group: str = ",") -> float | Error:
     value = s.strip().replace(group, "").replace(decimal, ".")
     try:
-        return float(value.rstrip("%")) / 100 ** value.count("%")
+        divisor: int = 100 ** value.count("%")
+        return float(value.rstrip("%")) / divisor
     except ValueError:
         return VALUE
 
 
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "ARRAYTOTEXT": array_text,
     "TEXTJOIN": lambda sep, ignore, *args: sep.join(
         text(v) for v in flat(*args) if not ignore or v not in (None, "")
@@ -223,7 +262,7 @@ FUNCTIONS = {
     ),
 }
 FUNCTIONS["CONCATENATE"] = FUNCTIONS["CONCAT"]
-SCALARS = {
+SCALARS: dict[str, WorksheetFunction] = {
     "BAHTTEXT": bahttext,
     "FILTERXML": filterxml,
     "EUROCONVERT": euroconvert,

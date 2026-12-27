@@ -1,14 +1,28 @@
 """Probability distributions and hypothesis tests using standard-library math."""
 
+from __future__ import annotations
+
 import math
 import statistics as stats
+from collections.abc import Callable
 
-from .values import NUM, flat, grid, strict_zip
+from .values import (
+    NUM,
+    Error,
+    Numbers,
+    WorksheetFunction,
+    flat,
+    grid,
+    require_number,
+    strict_zip,
+)
 
 normal = stats.NormalDist()
 
 
-def quantile(cdf, p, upper=None):
+def quantile(
+    cdf: Callable[[float], float], p: float, upper: float | None = None
+) -> float:
     if not 0 < p < 1:
         raise ValueError("Probability outside (0,1)")
     lo = 0.0
@@ -29,17 +43,18 @@ def quantile(cdf, p, upper=None):
     return (lo + hi) / 2
 
 
-def beta_density(x, a, b):
+def beta_density(x: float, a: float, b: float) -> float:
     if not 0 <= x <= 1 or min(a, b) <= 0:
         raise ValueError("Invalid beta parameters")
-    return (
+    density: float = (
         math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b))
         * x ** (a - 1)
         * (1 - x) ** (b - 1)
     )
+    return density
 
 
-def beta(x, a, b):
+def beta(x: float, a: float, b: float) -> float:
     """Regularized incomplete beta via the continued fraction on its smaller tail."""
     if not 0 <= x <= 1 or min(a, b) <= 0:
         raise ValueError("Invalid beta parameters")
@@ -57,7 +72,7 @@ def beta(x, a, b):
         )
         / a
     )
-    c = 1
+    c: float = 1
     d = 1 / (1 - (a + b) * x / (a + 1))
     result = d
     for m in range(1, 501):
@@ -75,21 +90,24 @@ def beta(x, a, b):
     raise ValueError("Beta fraction did not converge")
 
 
-def beta_dist(x, a, b, cumulative=True, lo=0, hi=1):
+def beta_dist(
+    x: float, a: float, b: float, cumulative: bool = True, lo: float = 0, hi: float = 1
+) -> float:
     z = (x - lo) / (hi - lo)
     return beta(z, a, b) if cumulative else beta_density(z, a, b) / (hi - lo)
 
 
-def beta_inv(p, a, b, lo=0, hi=1):
+def beta_inv(p: float, a: float, b: float, lo: float = 0, hi: float = 1) -> float:
     return lo + (hi - lo) * quantile(lambda z: beta(z, a, b), p, 1)
 
 
-def gamma_dist(x, a, scale, cumulative):
+def gamma_dist(x: float, a: float, scale: float, cumulative: bool) -> float | Error:
     if x < 0 or a <= 0 or scale <= 0:
         return NUM
     z = x / scale
     if not cumulative:
-        return z ** (a - 1) * math.exp(-z) / math.gamma(a) / scale
+        density: float = z ** (a - 1) * math.exp(-z) / math.gamma(a) / scale
+        return density
     if z == 0:
         return 0
     factor = math.exp(a * math.log(z) - z - math.lgamma(a))
@@ -116,22 +134,23 @@ def gamma_dist(x, a, scale, cumulative):
     return NUM
 
 
-def gamma_inv(p, a, scale):
-    return quantile(lambda x: gamma_dist(x, a, scale, True), p)
+def gamma_inv(p: float, a: float, scale: float) -> float:
+    return quantile(lambda x: require_number(gamma_dist(x, a, scale, True)), p)
 
 
-def t_dist(x, df, cumulative=True):
+def t_dist(x: float, df: float, cumulative: bool = True) -> float:
     if not cumulative:
-        return (
+        density: float = (
             math.exp(math.lgamma((df + 1) / 2) - math.lgamma(df / 2))
             / math.sqrt(df * math.pi)
             * (1 + x * x / df) ** (-(df + 1) / 2)
         )
+        return density
     tail = beta(df / (df + x * x), df / 2, 0.5) / 2
     return tail if x < 0 else 1 - tail
 
 
-def t_inv(p, df):
+def t_inv(p: float, df: float) -> float:
     if p == 0.5:
         return 0
     if p < 0.5:
@@ -139,7 +158,7 @@ def t_inv(p, df):
     return quantile(lambda x: t_dist(x, df), p)
 
 
-def f_dist(x, a, b, cumulative=True):
+def f_dist(x: float, a: float, b: float, cumulative: bool = True) -> float:
     z = a * x / (a * x + b)
     return (
         beta(z, a / 2, b / 2)
@@ -148,16 +167,16 @@ def f_dist(x, a, b, cumulative=True):
     )
 
 
-def f_inv(p, a, b):
+def f_inv(p: float, a: float, b: float) -> float:
     return quantile(lambda x: f_dist(x, a, b), p)
 
 
-def normal_dist(x, mean, sd, cumulative=True):
+def normal_dist(x: float, mean: float, sd: float, cumulative: bool = True) -> float:
     dist = stats.NormalDist(mean, sd)
     return dist.cdf(x) if cumulative else dist.pdf(x)
 
 
-def binomial(k, n, p, cumulative):
+def binomial(k: int, n: int, p: float, cumulative: bool) -> float | Error:
     if not 0 <= k <= n or not 0 <= p <= 1:
         return NUM
     if cumulative:
@@ -165,59 +184,61 @@ def binomial(k, n, p, cumulative):
     return math.comb(n, k) * p**k * (1 - p) ** (n - k)
 
 
-def binomial_inv(n, p, alpha):
+def binomial_inv(n: int, p: float, alpha: float) -> int | Error:
     if not 0 <= alpha <= 1 or not 0 <= p <= 1:
         return NUM
     lo, hi = 0, int(n)
     while lo < hi:
         mid = (lo + hi) // 2
-        if binomial(mid, n, p, True) < alpha:
+        if require_number(binomial(mid, n, p, True)) < alpha:
             lo = mid + 1
         else:
             hi = mid
     return lo
 
 
-def hypergeom(k, draws, successes, total, cumulative=False):
+def hypergeom(
+    k: int, draws: int, successes: int, total: int, cumulative: bool = False
+) -> float:
     return sum(
         math.comb(successes, i) * math.comb(total - successes, draws - i)
         for i in range(0 if cumulative else k, k + 1)
     ) / math.comb(total, draws)
 
 
-def poisson(k, mean, cumulative):
+def poisson(k: int, mean: float, cumulative: bool) -> float:
     if cumulative:
-        return 1 - gamma_dist(mean, k + 1, 1, True)
+        return 1 - require_number(gamma_dist(mean, k + 1, 1, True))
     return math.exp(-mean) * mean**k / math.factorial(k)
 
 
-def weibull(x, a, b, cumulative):
+def weibull(x: float, a: float, b: float, cumulative: bool) -> float:
     tail = math.exp(-((x / b) ** a))
     return 1 - tail if cumulative else a / b * (x / b) ** (a - 1) * tail
 
 
-def chi_test(observed, expected):
+def chi_test(observed: Numbers, expected: Numbers) -> float:
     rows = grid(observed)
     r, c = len(rows), len(rows[0])
     df = (r - 1) * (c - 1) or max(r, c) - 1
     statistic = sum(
         (x - y) ** 2 / y for x, y in strict_zip(flat(observed), flat(expected))
     )
-    return 1 - gamma_dist(statistic, df / 2, 2, True)
+    return 1 - require_number(gamma_dist(statistic, df / 2, 2, True))
 
 
-def f_test(a, b):
+def f_test(a: Numbers, b: Numbers) -> float:
     x, y = list(flat(a)), list(flat(b))
     p = f_dist(stats.variance(x) / stats.variance(y), len(x) - 1, len(y) - 1)
     return 2 * min(p, 1 - p)
 
 
-def t_test(a, b, tails, kind):
+def t_test(a: Numbers, b: Numbers, tails: int, kind: int) -> float | Error:
     x, y = list(flat(a)), list(flat(b))
     n, m = len(x), len(y)
     if kind == 1:
         diffs = [v - w for v, w in strict_zip(x, y)]
-        df = n - 1
+        df: float = n - 1
         se = stats.stdev(diffs) / math.sqrt(n)
     elif kind == 2:
         df = n + m - 2
@@ -235,7 +256,7 @@ def t_test(a, b, tails, kind):
     return tails * t_dist(-abs(stats.mean(x) - stats.mean(y)) / se, df)
 
 
-def z_test(data, x, sigma=None):
+def z_test(data: Numbers, x: float, sigma: float | None = None) -> float:
     values = list(flat(data))
     return normal.cdf(
         (x - stats.mean(values))
@@ -244,14 +265,15 @@ def z_test(data, x, sigma=None):
     )
 
 
-SCALARS = {
+SCALARS: dict[str, WorksheetFunction] = {
     "BETA.DIST": beta_dist,
     "BETADIST": lambda x, a, b, lo=0, hi=1: beta_dist(x, a, b, True, lo, hi),
     "BETA.INV": beta_inv,
     "BINOM.DIST": binomial,
     "BINOM.INV": binomial_inv,
     "BINOM.DIST.RANGE": lambda n, p, k, end=None: sum(
-        binomial(i, n, p, False) for i in range(k, (end if end is not None else k) + 1)
+        require_number(binomial(i, n, p, False))
+        for i in range(k, (end if end is not None else k) + 1)
     ),
     "NEGBINOM.DIST": lambda k, r, p, c=False: (
         beta(p, r, k + 1) if c else math.comb(k + r - 1, k) * p**r * (1 - p) ** k
@@ -265,7 +287,7 @@ SCALARS = {
     "GAMMA.DIST": gamma_dist,
     "GAMMA.INV": gamma_inv,
     "CHISQ.DIST": lambda x, d, c: gamma_dist(x, d / 2, 2, c),
-    "CHISQ.DIST.RT": lambda x, d: 1 - gamma_dist(x, d / 2, 2, True),
+    "CHISQ.DIST.RT": lambda x, d: 1 - require_number(gamma_dist(x, d / 2, 2, True)),
     "CHISQ.INV": lambda p, d: gamma_inv(p, d / 2, 2),
     "CHISQ.INV.RT": lambda p, d: gamma_inv(1 - p, d / 2, 2),
     "F.DIST": f_dist,
@@ -291,7 +313,7 @@ SCALARS = {
     / (1 if c else x),
     "LOGNORM.INV": lambda p, m, s: math.exp(stats.NormalDist(m, s).inv_cdf(p)),
 }
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "F.TEST": f_test,
     "CHISQ.TEST": chi_test,
     "T.TEST": t_test,

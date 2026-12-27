@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from unittest import TestCase
 
 import pytest
@@ -19,10 +21,17 @@ tc = TestCase()
         ("'O''Brien + Co'!$B$3", "O'Brien + Co", "B", 3, True, True),
     ],
 )
-def test_cell_attributes(address, sheet_name, column, row, column_fixed, row_fixed):
+def test_cell_attributes(
+    address: str,
+    sheet_name: str | None,
+    column: str,
+    row: int,
+    column_fixed: bool,
+    row_fixed: bool,
+) -> None:
     cell = parse(f"={address}")
 
-    tc.assertIsInstance(cell, Cell)
+    assert isinstance(cell, Cell)
     tc.assertEqual(address, cell.address)
     tc.assertEqual(sheet_name, cell.sheet_name)
     tc.assertEqual(column, cell.column)
@@ -34,12 +43,11 @@ def test_cell_attributes(address, sheet_name, column, row, column_fixed, row_fix
 @pytest.mark.parametrize(
     "address", ["", " ", "A0", "$$A1", "A$$1", "A1$", "!A1", "Rates!"]
 )
-def test_invalid_cell_address(address):
+def test_invalid_cell_address(address: str) -> None:
     with tc.assertRaises(ValueError) as error:
         Cell(address)
     tc.assertEqual(f"Expected a cell reference, got {address!r}", str(error.exception))
 
 
-def test_missing_cell_address():
-    with tc.assertRaises(TypeError):
-        Cell(None)
+def test_missing_cell_address() -> None:
+    tc.assertRaises(TypeError, Cell, None)

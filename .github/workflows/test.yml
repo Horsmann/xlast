@@ -34,7 +34,7 @@ jobs:
         run: uv run --locked pytest -q
 
       - name: Check types
-        run: uv run --locked mypy src/xlast --exclude tests
+        run: uv run --locked mypy
 
   lint:
     runs-on: ubuntu-latest

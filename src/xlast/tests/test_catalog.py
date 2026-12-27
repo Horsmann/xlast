@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Each catalog entry collects as its own test, named for the Excel spelling."""
 
 from datetime import datetime
@@ -21,7 +23,7 @@ SHEET = {
     "Rates!A1": 7,
 }
 
-CASES = {
+CASES: dict[str, tuple[str, object]] = {
     ".GETFIELDNAMES": ("=C1.GetFieldNames()", [["ID"], ["City"]]),
     ".GETFIELDS": ("=C1.GetFields()", [["ID", 5], ["City", "Rome"]]),
     ".GETFIELDVALUES": ("=C1.GetFieldValues()", [[5], ["Rome"]]),
@@ -568,15 +570,17 @@ CASES = {
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
-def test_calculation(name):
+def test_calculation(name: str) -> None:
     formula, expected = CASES[name]
     result = compute(formula, SHEET)
     if isinstance(expected, bool):
         tc.assertIs(expected, result)
     elif name in {"IMCOT", "IMCSC", "IMCSCH", "IMTAN", "IMSIN", "IMSINH"}:
-        tc.assertIsInstance(result, str)
+        assert isinstance(result, str)
+        assert isinstance(expected, (str, int, float))
         tc.assertAlmostEqual(float(expected), float(result), places=8)
     elif name in {"LINEST", "LOGEST", "TREND"}:
+        assert isinstance(expected, list) and isinstance(result, list)
         tc.assertEqual(len(expected), len(result))
         for actual_row, expected_row in zip(result, expected):
             tc.assertEqual(len(expected_row), len(actual_row))
@@ -584,6 +588,7 @@ def test_calculation(name):
                 tc.assertAlmostEqual(target, actual, delta=1e-8 + abs(target) * 1e-7)
     elif isinstance(expected, (int, float)):
         tc.assertNotIsInstance(result, bool)
+        assert isinstance(result, (int, float))
         tc.assertAlmostEqual(expected, result, places=7)
     else:
         tc.assertEqual(expected, result)
@@ -596,31 +601,32 @@ FORMATS = {
 
 
 @pytest.mark.parametrize("name", sorted(FORMATS))
-def test_number_format(name):
+def test_number_format(name: str) -> None:
     result = compute(FORMATS[name], {})
-    tc.assertIsInstance(result, FormattedNumber)
+    assert isinstance(result, FormattedNumber)
     tc.assertEqual(2, result)
     tc.assertEqual("0.00", result.number_format)
 
 
-def test_today():
+def test_today() -> None:
     with patch("xlast.compute.functions.now", return_value=45292.5):
         tc.assertEqual(45292, compute("=TODAY()", {}))
 
 
-def test_now():
+def test_now() -> None:
     with patch("xlast.compute.functions.datetime", wraps=datetime) as clock:
         clock.now.return_value = datetime(2024, 1, 1, 12)
         tc.assertEqual(45292.5, compute("=NOW()", {}))
 
 
-def test_rand():
+def test_rand() -> None:
     value = compute("=RAND()", {})
+    assert isinstance(value, float)
     tc.assertGreaterEqual(value, 0)
     tc.assertLess(value, 1)
 
 
-PROVIDERS = {
+PROVIDERS: dict[str, tuple[str, tuple[object, ...], object]] = {
     "CALL": ('=CALL("math","double","JJ",2)', ("math", "double", "JJ", 2), 4),
     "REGISTER.ID": ('=REGISTER.ID("math","double","JJ")', ("math", "double", "JJ"), 7),
     "RTD": ('=RTD("Feed","","price")', ("Feed", "", "price"), 15),
@@ -669,7 +675,7 @@ PROVIDERS = {
 
 
 @pytest.mark.parametrize("name", sorted(PROVIDERS))
-def test_provider(name):
+def test_provider(name: str) -> None:
     formula, args, expected = PROVIDERS[name]
     handler = Mock(return_value=expected)
     tc.assertEqual(expected, compute(formula, SHEET, providers={name: handler}))
@@ -677,13 +683,13 @@ def test_provider(name):
 
 
 @pytest.mark.parametrize("name", sorted(PROVIDERS))
-def test_provider_required(name):
+def test_provider_required(name: str) -> None:
     with tc.assertRaises(NotImplementedError) as error:
         compute(PROVIDERS[name][0], SHEET)
     tc.assertEqual(f"{name} requires a provider", str(error.exception))
 
 
-def test_all_functions_have_examples():
+def test_all_functions_have_examples() -> None:
     tc.assertSetEqual(
         set(NATIVE_FUNCTIONS),
         set(CASES) | set(PROVIDERS) | set(FORMATS) | {"RAND", "TODAY", "NOW"},

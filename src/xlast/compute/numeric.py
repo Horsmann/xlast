@@ -1,22 +1,25 @@
 """Arithmetic, engineering, and complex functions."""
 
+from __future__ import annotations
+
 import cmath
 import math
 import operator
 import random
+from collections.abc import Callable
 from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
 from functools import partial
 
-from .values import DIV, NA, NUM, VALUE, flat
+from .values import DIV, NA, NUM, VALUE, Error, WorksheetFunction, flat
 
 
-def rounded(value, digits=0, mode=ROUND_HALF_UP):
+def rounded(value: float, digits: float = 0, mode: str = ROUND_HALF_UP) -> float:
     return float(
         Decimal(str(value)).quantize(Decimal(1).scaleb(-int(digits)), rounding=mode)
     )
 
 
-def multiple(value, step=1, mode=0, *, ceiling):
+def multiple(value: float, step: float = 1, mode: int = 0, *, ceiling: bool) -> float:
     if not step:
         return 0
     size = abs(step)
@@ -24,7 +27,7 @@ def multiple(value, step=1, mode=0, *, ceiling):
     return (math.ceil if up else math.floor)(value / size) * size
 
 
-def combinations(n, k, repeat=False):
+def combinations(n: float, k: float, repeat: bool = False) -> int | Error:
     n, k = int(n), int(k)
     if n < 0 or k < 0 or (not repeat and k > n):
         return NUM
@@ -33,7 +36,7 @@ def combinations(n, k, repeat=False):
     return math.comb(n + k - 1 if repeat else n, k)
 
 
-def base(number, radix, length=0):
+def base(number: float, radix: float, length: float = 0) -> str | Error:
     if not 2 <= radix <= 36 or not 0 <= number < 2**53 or not 0 <= length <= 255:
         return NUM
     digits = ""
@@ -44,7 +47,9 @@ def base(number, radix, length=0):
     return (digits or "0").zfill(int(length))
 
 
-def convert_base(source, target, value, places=0):
+def convert_base(
+    source: int, target: int, value: str | float, places: float = 0
+) -> str | int | Error:
     n = int(str(value), source) if source != 10 else int(value)
     if source != 10:
         if not 0 <= n < source**10:
@@ -56,7 +61,12 @@ def convert_base(source, target, value, places=0):
     if not -(target**10) // 2 <= n < target**10 // 2:
         return NUM
     result = base(n % target**10, target, places)
-    return NUM if n >= 0 and places and len(result) > places else result
+    if n >= 0 and places:
+        if isinstance(result, Error):
+            return VALUE
+        if len(result) > places:
+            return NUM
+    return result
 
 
 _ROMAN = [
@@ -76,7 +86,7 @@ _ROMAN = [
 ]
 
 
-def roman(n):
+def roman(n: float) -> str | Error:
     if not 0 <= n < 4000:
         return VALUE
     result = ""
@@ -86,7 +96,7 @@ def roman(n):
     return result
 
 
-def arabic(s):
+def arabic(s: str) -> int | Error:
     s = s.strip().upper()
     result = 0
     for size, symbol in _ROMAN:
@@ -96,7 +106,7 @@ def arabic(s):
     return VALUE if s else result
 
 
-def convert(value, source, target):
+def convert(value: float, source: str, target: str) -> float | Error:
     units = {
         "m": ("length", 1),
         "km": ("length", 1000),
@@ -126,7 +136,7 @@ def convert(value, source, target):
     return value * units[source][1] / units[target][1]
 
 
-def complex_text(real, imag, suffix="i"):
+def complex_text(real: float, imag: float, suffix: str = "i") -> str | Error:
     if suffix not in ("i", "j"):
         return VALUE
     if not imag:
@@ -140,7 +150,9 @@ def complex_text(real, imag, suffix="i"):
     )
 
 
-def imaginary(fn, *args):
+def imaginary(
+    fn: Callable[..., complex | float | Error], *args: object
+) -> float | str | Error:
     values = list(flat(*args))
     numbers = [complex(str(v).replace("i", "j")) for v in values]
     result = fn(*numbers)
@@ -151,18 +163,18 @@ def imaginary(fn, *args):
     return result
 
 
-def bessel(kind, x, order):
+def bessel(kind: str, x: float, order: float) -> float | Error:
     """Integer-order power series, with recurrence for Y and K."""
     n = int(order)
     if n < 0 or (kind in "YK" and x <= 0):
         return NUM
     modified = kind in "IK"
 
-    def series(k):
+    def series(k: int) -> tuple[float, float]:
         term = (x / 2) ** k / math.factorial(k)
         terms = [term]
         corrections = []
-        harmonic = 0
+        harmonic: float = 0
         for j in range(1, 500):
             term *= (1 if modified else -1) * x * x / (4 * j * (j + k))
             harmonic += 1 / j
@@ -177,9 +189,9 @@ def bessel(kind, x, order):
     f, h = series(0)
     log = math.log(x / 2) + 0.5772156649015329
     # Differentiate the order-zero logarithmic series to obtain order one.
-    term = 1
-    harmonic = 0
-    derivative = 0
+    term: float = 1
+    harmonic: float = 0
+    derivative: float = 0
     for j in range(1, 500):
         term *= (1 if modified else -1) * x * x / (4 * j * j)
         harmonic += 1 / j
@@ -194,7 +206,7 @@ def bessel(kind, x, order):
     return a if n == 0 else b
 
 
-SCALARS = {
+SCALARS: dict[str, WorksheetFunction] = {
     "ABS": abs,
     "PI": lambda: math.pi,
     "INT": math.floor,
@@ -244,7 +256,7 @@ SCALARS = {
     "RAND": random.random,
     "RANDBETWEEN": lambda a, b: random.randint(math.ceil(a), math.floor(b)),
 }
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "GCD": lambda *args: math.gcd(*flat(*args)),
     "LCM": lambda *args: math.lcm(*flat(*args)),
     "MULTINOMIAL": lambda *args: math.factorial(sum(flat(*args)))
@@ -275,7 +287,7 @@ for source, s in bases.items():
     for target, t in bases.items():
         if s != t:
             SCALARS[source + "2" + target] = partial(convert_base, s, t)
-_complex = {
+_complex: dict[str, Callable[..., complex | float | Error]] = {
     "ABS": abs,
     "REAL": lambda z: z.real,
     "AGINARY": lambda z: z.imag,

@@ -1,5 +1,7 @@
 """Worksheet functions grouped by argument handling."""
 
+from __future__ import annotations
+
 import platform
 import re
 from datetime import datetime
@@ -20,6 +22,7 @@ from .values import (
     NA,
     VALUE,
     Error,
+    WorksheetFunction,
     calculate,
     elementwise,
     flat,
@@ -27,11 +30,11 @@ from .values import (
 )
 
 
-def now():
+def now() -> float:
     return (datetime.now() - datetime(1899, 12, 30)).total_seconds() / 86400
 
 
-def info(key):
+def info(key: str) -> str | Error:
     key = key.lower()
     if key == "recalc":
         return "Automatic"
@@ -42,14 +45,14 @@ def info(key):
     return VALUE
 
 
-def switch(value, *pairs):
+def switch(value: object, *pairs: object) -> object:
     for option, result in zip(pairs[::2], pairs[1::2]):
         if value == option:
             return result
     return pairs[-1] if len(pairs) % 2 else NA
 
 
-def conditions(*args):
+def conditions(*args: object) -> object:
     for condition, value in zip(args[::2], args[1::2]):
         if isinstance(condition, Error):
             return condition
@@ -58,7 +61,7 @@ def conditions(*args):
     return NA
 
 
-def value_type(x):
+def value_type(x: object) -> int:
     if isinstance(x, list):
         return 64
     if isinstance(x, Error):
@@ -68,7 +71,7 @@ def value_type(x):
     return 2 if isinstance(x, str) else 1
 
 
-INSPECT = {
+INSPECT: dict[str, WorksheetFunction] = {
     "ISERROR": lambda x: isinstance(x, Error),
     "ISERR": lambda x: isinstance(x, Error) and x != NA,
     "ISNA": lambda x: x == NA,
@@ -78,12 +81,14 @@ INSPECT = {
     "ISNONTEXT": lambda x: not isinstance(x, str),
     "ERROR.TYPE": lambda x: ERROR_CODES.index(x) + 1 if x in ERROR_CODES else NA,
 }
-SCALARS = {
+SCALARS: dict[str, WorksheetFunction] = {
     **distributions.SCALARS,
     **finance.SCALARS,
     **numeric.SCALARS,
     **texts.SCALARS,
     **dates.SCALARS,
+}
+SCALARS |= {
     "NA": lambda: NA,
     "TRUE": lambda: True,
     "FALSE": lambda: False,
@@ -98,7 +103,7 @@ SCALARS = {
     "FORMATNUMBER": entities.format_number,
     ".SETNUMBERFORMAT": entities.format_number,
 }
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     **entities.FUNCTIONS,
     **aggregates.FUNCTIONS,
     **distributions.FUNCTIONS,
@@ -117,7 +122,7 @@ FUNCTIONS = {
 }
 
 
-def dispatch(name, *args):
+def dispatch(name: str, *args: object) -> object:
     if name in INSPECT:
         return elementwise(INSPECT[name], *args, inspect_errors=True)
     if name in SCALARS:

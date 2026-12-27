@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import re
 from collections.abc import Iterator
 
@@ -72,19 +74,19 @@ def _tokens(source: str) -> Iterator[str]:
 
 
 class _Parser:
-    def __init__(self, source: str):
+    def __init__(self: _Parser, source: str) -> None:
         self.tokens = _tokens(source)
         self.current = next(self.tokens, "")
         self.following = next(self.tokens, "")
         self.names: set[str] = set()
 
-    def advance(self) -> str:
+    def advance(self: _Parser) -> str:
         token = self.current
         self.current = self.following
         self.following = next(self.tokens, "")
         return token
 
-    def expression(self, min_precedence: int = 1) -> Expression:
+    def expression(self: _Parser, min_precedence: int = 1) -> Expression:
         left = self.operand()
         while self.current == "%":
             self.advance()
@@ -99,7 +101,7 @@ class _Parser:
             left = operation(left, right)
         return left
 
-    def operand(self) -> Expression:
+    def operand(self: _Parser) -> Expression:
         if self.current == "-":
             self.advance()
             return Negate(self.operand())
@@ -112,7 +114,7 @@ class _Parser:
             result = FunctionCall(method, self.arguments(), receiver=result)
         return result
 
-    def primary(self) -> Expression:
+    def primary(self: _Parser) -> Expression:
         token = self.advance()
         if token == "{":
             rows: list[tuple[Expression, ...]] = []
@@ -181,7 +183,7 @@ class _Parser:
             return Range(start, Cell(self.advance()))
         return start
 
-    def let_arguments(self) -> tuple[Expression, ...]:
+    def let_arguments(self: _Parser) -> tuple[Expression, ...]:
         self.advance()  # opening parenthesis
         outer = self.names
         self.names = outer.copy()
@@ -204,7 +206,7 @@ class _Parser:
             raise ValueError("Expected ')'")
         return tuple(arguments)
 
-    def lambda_expression(self) -> Lambda:
+    def lambda_expression(self: _Parser) -> Lambda:
         self.advance()  # opening parenthesis
         parameters = []
         while self.following == ",":
@@ -222,7 +224,7 @@ class _Parser:
             raise ValueError("Expected ')'")
         return Lambda(tuple(parameters), body)
 
-    def arguments(self, invocation=False) -> tuple[Expression, ...]:
+    def arguments(self: _Parser, invocation: bool = False) -> tuple[Expression, ...]:
         self.advance()  # opening parenthesis
         arguments: list[Expression] = []
         if self.current != ")":

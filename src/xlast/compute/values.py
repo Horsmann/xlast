@@ -1,24 +1,61 @@
 """Internal values. A grid is a list of rows, a blank is None."""
 
+from __future__ import annotations
+
 import math
 import sys
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from functools import partial
+from enum import Enum
 from itertools import zip_longest
-
-OMITTED = object()
+from typing import TYPE_CHECKING, TypeVar, Union, cast, overload
 
 if sys.version_info >= (3, 10):
-    strict_zip = partial(zip, strict=True)
-else:
+    from typing import TypeGuard
+elif TYPE_CHECKING:
+    from typing_extensions import TypeGuard
 
-    def strict_zip(*iterables):
-        """Reject mismatched ranges on Python 3.9, including one-shot iterators."""
+T = TypeVar("T")
+U = TypeVar("U")
+V = TypeVar("V")
+Grid = list[list[T]]
+Array = Union[Grid[T], T]
+Numbers = Array[float]
+# Worksheet functions have different arities and may return provider-defined values.
+WorksheetFunction = Callable[..., object]
+
+
+class Omitted(Enum):
+    ARGUMENT = 0
+
+
+OMITTED = Omitted.ARGUMENT
+
+
+@overload
+def strict_zip(a: Iterable[T], b: Iterable[U], /) -> Iterator[tuple[T, U]]: ...
+
+
+@overload
+def strict_zip(
+    a: Iterable[T], b: Iterable[U], c: Iterable[V], /
+) -> Iterator[tuple[T, U, V]]: ...
+
+
+@overload
+def strict_zip(*iterables: Iterable[T]) -> Iterator[tuple[T, ...]]: ...
+
+
+def strict_zip(*iterables: Iterable[T]) -> Iterator[tuple[T, ...]]:
+    """Reject mismatched ranges, including one-shot iterators on Python 3.9."""
+    if sys.version_info >= (3, 10):
+        yield from zip(*iterables, strict=True)
+    else:
         missing = object()
         for row in zip_longest(*iterables, fillvalue=missing):
             if any(item is missing for item in row):
                 raise ValueError("Expected equally sized ranges")
-            yield row
+            yield cast(tuple[T, ...], row)
 
 
 @dataclass(frozen=True)
@@ -32,11 +69,27 @@ NULL, DIV, VALUE, REF, NAME, NUM, NA, CALC = ERROR_CODES = tuple(
 )
 
 
-def grid(value):
+@overload
+def grid(value: Grid[T]) -> Grid[T]: ...
+
+
+@overload
+def grid(value: Array[T]) -> Grid[T]: ...
+
+
+def grid(value: Array[T]) -> Grid[T]:
     return value if isinstance(value, list) else [[value]]
 
 
-def flat(*args):
+@overload
+def flat(*args: Grid[T]) -> Iterator[T]: ...
+
+
+@overload
+def flat(*args: Array[T]) -> Iterator[T]: ...
+
+
+def flat(*args: Array[T]) -> Iterator[T]:
     for arg in args:
         if isinstance(arg, list):
             for row in arg:
@@ -45,21 +98,29 @@ def flat(*args):
             yield arg
 
 
-def column(values):
+def column(values: Iterable[T]) -> Grid[T]:
     return [[x] for x in values]
 
 
-def transpose(value):
+@overload
+def transpose(value: Grid[T]) -> Grid[T]: ...
+
+
+@overload
+def transpose(value: Array[T]) -> Grid[T]: ...
+
+
+def transpose(value: Array[T]) -> Grid[T]:
     return [list(row) for row in strict_zip(*grid(value))]
 
 
-def scalar(value):
+def scalar(value: object) -> object:
     if isinstance(value, list) and len(value) == 1 and len(value[0]) == 1:
         return value[0][0]
     return value
 
 
-def public(value):
+def public(value: object) -> object:
     if isinstance(value, list):
         return [[public(x) for x in row] for row in value]
     if isinstance(value, Error):
@@ -67,11 +128,11 @@ def public(value):
     return None if value is OMITTED else value
 
 
-def is_number(value):
+def is_number(value: object) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def number(value):
+def number(value: T) -> float | T:
     if value is None or value is OMITTED:
         return 0
     if isinstance(value, str):
@@ -82,7 +143,14 @@ def number(value):
     return value
 
 
-def text(value):
+def require_number(result: Numbers | Error) -> float:
+    """Reject nonnumeric results before using them in worksheet arithmetic."""
+    if isinstance(result, (Error, list)):
+        raise TypeError("Expected a numeric result")
+    return result
+
+
+def text(value: object) -> str:
     if value is None or value is OMITTED:
         return ""
     if isinstance(value, Error):
@@ -94,11 +162,11 @@ def text(value):
     return str(value)
 
 
-def key(value):
+def key(value: object) -> object:
     return value.casefold() if isinstance(value, str) else value
 
 
-def calculate(function, *args):
+def calculate(function: Callable[..., T], *args: object) -> T | Error:
     """Translate arithmetic failures at the worksheet function boundary."""
     try:
         result = function(*args)
@@ -117,10 +185,12 @@ def calculate(function, *args):
         return VALUE
 
 
-def elementwise(function, *args, inspect_errors=False):
+def elementwise(
+    function: Callable[..., T], *args: object, inspect_errors: bool = False
+) -> Array[T | Error]:
     """Evaluate scalar functions over equally sized or singleton axes."""
 
-    def call(*items):
+    def call(*items: object) -> T | Error:
         if not inspect_errors:
             for item in items:
                 if isinstance(item, Error):
@@ -130,7 +200,7 @@ def elementwise(function, *args, inspect_errors=False):
     return broadcast(call, *args)
 
 
-def broadcast(call, *args):
+def broadcast(call: Callable[..., T], *args: object) -> Array[T] | Error:
     if not any(isinstance(arg, list) for arg in args):
         return call(*args)
     arrays = [grid(arg) for arg in args]

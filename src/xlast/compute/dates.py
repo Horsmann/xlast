@@ -1,28 +1,30 @@
 """Excel serial dates and calendar calculations."""
 
+from __future__ import annotations
+
 import calendar
 from datetime import date, time, timedelta
 
-from .values import NUM, VALUE, flat
+from .values import NUM, VALUE, Error, Numbers, WorksheetFunction, flat
 
 EPOCH = date(1899, 12, 30)
 
 
-def serial(day):
+def serial(day: date) -> int:
     return (day - EPOCH).days - int(day < date(1900, 3, 1))
 
 
-def day(value):
+def day(value: float) -> date:
     return EPOCH + timedelta(days=int(value) + (value < 60))
 
 
-def date_number(y, m, d):
+def date_number(y: float, m: float, d: float) -> int:
     y = int(y) + (1900 if y < 1900 else 0)
     years, month = divmod(int(m) - 1, 12)
     return serial(date(y + years, month + 1, 1)) + int(d) - 1
 
 
-def shift(value, months, last=False):
+def shift(value: float, months: float, last: bool = False) -> int:
     start = day(value)
     years, month = divmod(start.month - 1 + int(months), 12)
     year = start.year + years
@@ -30,7 +32,7 @@ def shift(value, months, last=False):
     return serial(date(year, month + 1, end if last else min(start.day, end)))
 
 
-def datedif(start, end, unit):
+def datedif(start: float, end: float, unit: str) -> float | Error:
     if start > end:
         return NUM
     a, b = day(start), day(end)
@@ -51,7 +53,7 @@ def datedif(start, end, unit):
     return VALUE
 
 
-def days360(start, end, european=False):
+def days360(start: float, end: float, european: bool = False) -> int:
     a, b = day(start), day(end)
     first, last = min(a.day, 30), b.day
     if not european and a.month == 2 and (a + timedelta(days=1)).month == 3:
@@ -61,7 +63,7 @@ def days360(start, end, european=False):
     return (b.year - a.year) * 360 + (b.month - a.month) * 30 + last - first
 
 
-def yearfrac(start, end, basis=0):
+def yearfrac(start: float, end: float, basis: int = 0) -> float | Error:
     start, end = sorted((start, end))
     if basis in (0, 4):
         return days360(start, end, basis == 4) / 360
@@ -75,7 +77,7 @@ def yearfrac(start, end, basis=0):
             calendar.isleap(y) and first <= date(y, 2, 29) <= last
             for y in range(first.year, last.year + 1)
         )
-        days = (
+        days: float = (
             366
             if leap or (first.year == last.year and calendar.isleap(first.year))
             else 365
@@ -87,7 +89,14 @@ def yearfrac(start, end, basis=0):
     return (last - first).days / days
 
 
-def workdays(start, end, weekend=1, holidays=None, *, advance=False):
+def workdays(
+    start: float,
+    end: float,
+    weekend: int | str = 1,
+    holidays: Numbers | None = None,
+    *,
+    advance: bool = False,
+) -> float | Error:
     if isinstance(weekend, str):
         if len(weekend) != 7 or set(weekend) - set("01"):
             return VALUE
@@ -98,9 +107,9 @@ def workdays(start, end, weekend=1, holidays=None, *, advance=False):
         off = {(weekend - 12) % 7}
     else:
         return NUM
-    blocked = set(flat(holidays))
+    blocked = set(flat(holidays)) if holidays is not None else set()
 
-    def working(x):
+    def working(x: float) -> bool:
         return day(x).weekday() not in off and x not in blocked
 
     if advance:
@@ -115,27 +124,32 @@ def workdays(start, end, weekend=1, holidays=None, *, advance=False):
     return sum(working(x) for x in range(lo, hi + 1)) * (1 if end >= start else -1)
 
 
-def weekday(x, mode=1):
+def weekday(x: float, mode: int = 1) -> int | Error:
     if mode == 3:
         return day(x).weekday()
     first = {1: 6, 2: 0, **{i: i - 11 for i in range(11, 18)}}.get(mode)
     return VALUE if first is None else (day(x).weekday() - first) % 7 + 1
 
 
-def weeknum(x, mode=1):
+def weeknum(x: float, mode: int = 1) -> int | Error:
     d = day(x)
     if mode == 21:
         return d.isocalendar().week
     first = date(d.year, 1, 1)
-    return ((d - first).days + weekday(serial(first), mode) - 1) // 7 + 1
+    offset = weekday(serial(first), mode)
+    if isinstance(offset, Error):
+        return offset
+    return ((d - first).days + offset - 1) // 7 + 1
 
 
-def timevalue(value):
+def timevalue(value: str) -> float:
     t = time.fromisoformat(value)
     return (t.hour * 3600 + t.minute * 60 + t.second) / 86400
 
 
-def address(row, col, mode=1, a1=True, sheet=None):
+def address(
+    row: float, col: float, mode: int = 1, a1: bool = True, sheet: str | None = None
+) -> str:
     from .references import column_name
 
     prefix = ""
@@ -161,7 +175,7 @@ def address(row, col, mode=1, a1=True, sheet=None):
     )
 
 
-SCALARS = {
+SCALARS: dict[str, WorksheetFunction] = {
     "ADDRESS": address,
     "DATE": date_number,
     "DATEVALUE": lambda s: serial(date.fromisoformat(s)),
@@ -183,7 +197,7 @@ SCALARS = {
     "MINUTE": lambda x: round(x * 86400) // 60 % 60,
     "SECOND": lambda x: round(x * 86400) % 60,
 }
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "NETWORKDAYS": lambda a, b, h=None: workdays(a, b, 1, h),
     "NETWORKDAYS.INTL": workdays,
     "WORKDAY": lambda a, b, h=None: workdays(a, b, 1, h, advance=True),

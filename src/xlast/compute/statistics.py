@@ -1,23 +1,46 @@
 """Descriptive statistics, single-variable regression and forecasting."""
 
+from __future__ import annotations
+
 import math
 import statistics as stats
 import sys
 from bisect import bisect_left
-from collections import namedtuple
+from collections.abc import Callable, Sequence
 from functools import partial
+from typing import NamedTuple
 
-from .values import NA, NUM, OMITTED, VALUE, column, elementwise, flat, grid, strict_zip
+from .values import (
+    NA,
+    NUM,
+    OMITTED,
+    VALUE,
+    Array,
+    Error,
+    Grid,
+    Numbers,
+    Omitted,
+    WorksheetFunction,
+    column,
+    elementwise,
+    flat,
+    grid,
+    strict_zip,
+)
 
 
-def rank(x, data, order=0, average=False):
+def rank(
+    x: float, data: Numbers, order: int = 0, average: bool = False
+) -> float | Error:
     values = sorted(flat(data), reverse=not order)
     if x not in values:
         return NA
     return values.index(x) + 1 + ((values.count(x) - 1) / 2 if average else 0)
 
 
-def percentrank(data, x, significance=3, *, exclusive=False):
+def percentrank(
+    data: Numbers, x: float, significance: int = 3, *, exclusive: bool = False
+) -> float | Error:
     values = sorted(flat(data))
     if not values[0] <= x <= values[-1]:
         return NA
@@ -28,10 +51,11 @@ def percentrank(data, x, significance=3, *, exclusive=False):
         else i - 1 + (x - values[i - 1]) / (values[i] - values[i - 1])
     )
     fraction = (position + exclusive) / (len(values) - 1 + 2 * exclusive)
-    return math.trunc(fraction * 10**significance) / 10**significance
+    scale: float = 10**significance
+    return math.trunc(fraction * scale) / scale
 
 
-def frequency(data, bins):
+def frequency(data: Numbers, bins: Numbers) -> Grid[int]:
     limits = sorted(flat(bins))
     counts = [0] * (len(limits) + 1)
     for x in flat(data):
@@ -39,7 +63,9 @@ def frequency(data, bins):
     return column(counts)
 
 
-def probability(x, p, lower, upper=None):
+def probability(
+    x: Numbers, p: Numbers, lower: float, upper: float | None = None
+) -> float | Error:
     if upper is None:
         upper = lower
     pairs = list(strict_zip(flat(x), flat(p)))
@@ -50,10 +76,14 @@ def probability(x, p, lower, upper=None):
     return sum(weight for value, weight in pairs if lower <= value <= upper)
 
 
-_Regression = namedtuple("_Regression", "slope intercept")
+class _Regression(NamedTuple):
+    slope: float
+    intercept: float
 
 
-def _paired_sums(x, y, center=True):
+def _paired_sums(
+    x: Sequence[float], y: Sequence[float], center: bool = True
+) -> tuple[float, float, float, float, float]:
     """Compute sums of products for statistics missing on older Python versions."""
     if len(x) != len(y) or len(x) < 2:
         raise ValueError("Expected at least two paired observations")
@@ -65,13 +95,20 @@ def _paired_sums(x, y, center=True):
     return mean_x, mean_y, xx, yy, xy
 
 
-def regression(y, x=None, const=True, log=False):
+def regression(
+    y: Numbers,
+    x: Numbers | Omitted | None = None,
+    const: bool = True,
+    log: bool = False,
+) -> _Regression:
     values = list(flat(y))
     if log:
         values = list(map(math.log, values))
     times = range(1, len(values) + 1) if x is None or x is OMITTED else list(flat(x))
     if sys.version_info >= (3, 11):
-        return stats.linear_regression(times, values, proportional=not const)
+        return _Regression(
+            *stats.linear_regression(times, values, proportional=not const)
+        )
     mean_x, mean_y, xx, _, xy = _paired_sums(times, values, center=const)
     if not xx:
         raise ValueError("Cannot fit a slope without variation in x")
@@ -79,29 +116,35 @@ def regression(y, x=None, const=True, log=False):
     return _Regression(slope, mean_y - slope * mean_x)
 
 
-def trend(y, x=None, new=None, const=True, *, log=False):
+def trend(
+    y: Numbers,
+    x: Numbers | Omitted | None = None,
+    new: Numbers | Omitted | None = None,
+    const: bool = True,
+    *,
+    log: bool = False,
+) -> Array[float | Error]:
     slope, intercept = regression(y, x, const, log)
     if new is None or new is OMITTED:
         new = x
         if new is None or new is OMITTED:
-            new = column(range(1, len(list(flat(y))) + 1))
-            if len(grid(y)) == 1:
-                new = [list(flat(new))]
+            times = range(1, len(list(flat(y))) + 1)
+            new = [list(times)] if len(grid(y)) == 1 else column(times)
 
-    def predict(t):
+    def predict(t: float) -> float:
         result = slope * t + intercept
         return math.exp(result) if log else result
 
     return elementwise(predict, new)
 
 
-def steyx(y, x):
+def steyx(y: Numbers, x: Numbers) -> float:
     slope, intercept = regression(y, x)
     errors = [v - (slope * t + intercept) for v, t in strict_zip(flat(y), flat(x))]
     return math.sqrt(sum(e * e for e in errors) / (len(errors) - 2))
 
 
-def covariance(x, y, population=False):
+def covariance(x: Numbers, y: Numbers, population: bool = False) -> float:
     a, b = list(flat(x)), list(flat(y))
     if sys.version_info >= (3, 10):
         return stats.covariance(a, b) * ((len(a) - 1) / len(a) if population else 1)
@@ -109,7 +152,7 @@ def covariance(x, y, population=False):
     return xy / (len(a) if population else len(a) - 1)
 
 
-def correlation(x, y):
+def correlation(x: Numbers, y: Numbers) -> float:
     a, b = list(flat(x)), list(flat(y))
     if sys.version_info >= (3, 10):
         return stats.correlation(a, b)
@@ -119,7 +162,7 @@ def correlation(x, y):
     return xy / (math.sqrt(xx) * math.sqrt(yy))
 
 
-def seasonality(values, timeline):
+def seasonality(values: Numbers, timeline: Numbers) -> int:
     data = [y for _, y in sorted(strict_zip(flat(timeline), flat(values)))]
     # A repeating pattern in first differences survives a linear trend.
     diffs = [b - a for a, b in zip(data, data[1:])]
@@ -132,9 +175,13 @@ def seasonality(values, timeline):
     return 0
 
 
-def smoothing(values, timeline, period):
+def smoothing(
+    values: Numbers, timeline: Numbers, period: int
+) -> tuple[Callable[[float], float], list[float]]:
     """Fit additive level, trend and seasonal components on a regular timeline."""
     pairs = sorted(strict_zip(flat(timeline), flat(values)))
+    times: tuple[float, ...]
+    data: tuple[float, ...]
     times, data = zip(*pairs)
     step = times[1] - times[0]
     if step <= 0 or any(b - a != step for a, b in zip(times, times[1:])):
@@ -167,6 +214,7 @@ def smoothing(values, timeline, period):
                 mse = stats.mean(e * e for e in errors)
                 if best is None or mse < best[0]:
                     best = mse, base, slope, season, alpha, beta, gamma, errors
+    assert best is not None
     mse, base, slope, season, alpha, beta, gamma, errors = best
     mae = stats.mean(map(abs, errors))
     baseline = stats.mean(abs(b - a) for a, b in zip(data, data[1:]))
@@ -185,14 +233,20 @@ def smoothing(values, timeline, period):
         step,
     ]
 
-    def forecast(target):
+    def forecast(target: float) -> float:
         horizon = (target - times[-1]) / step
         return base + slope * horizon + season[(len(data) - 1 + round(horizon)) % start]
 
     return forecast, metrics
 
 
-def confidence(target, values, timeline, level=0.95, period=1):
+def confidence(
+    target: float,
+    values: Numbers,
+    timeline: Numbers,
+    level: float = 0.95,
+    period: int = 1,
+) -> float:
     _, metrics = smoothing(values, timeline, period)
     horizon = (target - max(flat(timeline))) / metrics[-1]
     return (
@@ -202,7 +256,7 @@ def confidence(target, values, timeline, level=0.95, period=1):
     )
 
 
-FUNCTIONS = {
+FUNCTIONS: dict[str, WorksheetFunction] = {
     "RANK": rank,
     "RANK.EQ": rank,
     "RANK.AVG": partial(rank, average=True),

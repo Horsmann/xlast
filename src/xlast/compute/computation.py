@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import operator
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
-from typing import Optional
+from typing import Optional, TypeVar
 
 from ..tree import ast
 from ..tree.parser import parse
@@ -21,6 +23,8 @@ from .values import (
     REF,
     VALUE,
     Error,
+    Grid,
+    WorksheetFunction,
     column,
     elementwise,
     flat,
@@ -31,14 +35,16 @@ from .values import (
     text,
 )
 
-_BINARY = {
+T = TypeVar("T")
+
+_BINARY: dict[type[ast.BinaryOperation], WorksheetFunction] = {
     ast.Add: operator.add,
     ast.Subtract: operator.sub,
     ast.Multiply: operator.mul,
     ast.Divide: operator.truediv,
     ast.Power: operator.pow,
 }
-_COMPARE = {
+_COMPARE: dict[type[ast.BinaryOperation], Callable[..., bool]] = {
     ast.Equal: operator.eq,
     ast.NotEqual: operator.ne,
     ast.GreaterThan: operator.gt,
@@ -48,7 +54,7 @@ _COMPARE = {
 }
 
 
-def binary(kind, left, right):
+def binary(kind: type[ast.BinaryOperation], left: object, right: object) -> object:
     if kind is ast.Concatenate:
         return text(left) + text(right)
     if kind in _COMPARE:
@@ -60,7 +66,13 @@ def binary(kind, left, right):
     return _BINARY[kind](number(left), number(right))
 
 
-def choose(condition, yes, no):
+def call(function: object, *args: object) -> object:
+    if not callable(function):
+        raise TypeError(f"'{type(function).__name__}' object is not callable")
+    return function(*args)
+
+
+def choose(condition: object, yes: T, no: T) -> T | Error:
     if isinstance(condition, Error):
         return condition
     if isinstance(condition, str):
@@ -83,15 +95,15 @@ def compute(
     formula: str,
     sheet_data: Mapping[str, object],
     *,
-    providers: Optional[Mapping[str, Callable]] = None,
+    providers: Optional[Mapping[str, WorksheetFunction]] = None,
     origin: str = "A1",
     sheet_names: Optional[Sequence[str]] = None,
 ) -> object:
     """Recalculate a formula. Pass sheet_names to include empty sheets in workbook order."""
-    active = set()
+    active: set[str] = set()
     results: dict[str, object] = {}
 
-    def resolve(address, *, blank=False):
+    def resolve(address: str, *, blank: bool = False) -> object:
         if address in results:
             return results[address]
         if address in active:
@@ -106,8 +118,10 @@ def compute(
         finally:
             active.remove(address)
 
-    def read_grid(grid, skip_nested=False):
-        def read(key):
+    def read_grid(
+        grid: Iterable[Iterable[str]], skip_nested: bool = False
+    ) -> Grid[object]:
+        def read(key: str) -> object:
             raw = sheet_data.get(key)
             if skip_nested and isinstance(raw, str) and raw.startswith("="):
                 expr = parse(raw)
@@ -120,7 +134,7 @@ def compute(
 
         return [[read(key) for key in row] for row in grid]
 
-    def apply(name, *args):
+    def apply(name: str, *args: object) -> object:
         if name in EXTERNAL:
             if not providers or name not in providers:
                 raise NotImplementedError(f"{name} requires a provider")
@@ -128,8 +142,10 @@ def compute(
             return scalar(result)
         return scalar(dispatch(name, *args))
 
-    def evaluate(node, scope, location):
-        def visit(expr):
+    def evaluate(
+        node: ast.Expression, scope: dict[str, object], location: ast.Cell
+    ) -> object:
+        def visit(expr: ast.Expression) -> object:
             return evaluate(expr, scope, location)
 
         if isinstance(node, (ast.Number, ast.Text, ast.Boolean)):
@@ -156,7 +172,7 @@ def compute(
         if isinstance(node, ast.Lambda):
             captured = scope.copy()
 
-            def invoke(*args):
+            def invoke(*args: object) -> object:
                 if len(args) > len(node.parameters):
                     return VALUE
                 local = captured.copy()
@@ -168,7 +184,7 @@ def compute(
 
             return invoke
         if isinstance(node, ast.Invoke):
-            return visit(node.function)(*map(visit, node.arguments))
+            return call(visit(node.function), *map(visit, node.arguments))
         if isinstance(node, (ast.Percent, ast.Negate)):
             if isinstance(node, ast.Percent):
                 return elementwise(lambda x: number(x) / 100, visit(node.operand))
@@ -178,22 +194,26 @@ def compute(
                 partial(binary, type(node)), visit(node.left), visit(node.right)
             )
 
-        name = node.name.upper()
+        identifier = node.name.upper()
         args = node.arguments
-        if name in scope:
-            return scope[name](*map(visit, args))
+        if identifier in scope:
+            return call(scope[identifier], *map(visit, args))
         name = node.native_name
         if name is None:
             raise NotImplementedError("Cannot compute FunctionCall")
         if name == "LET":
             local = scope.copy()
-            for key, expr in zip(args[:-1:2], args[1::2]):
-                local[key.identifier.upper()] = evaluate(expr, local, location)
+            for binding, expr in zip(args[:-1:2], args[1::2]):
+                assert isinstance(binding, ast.Name)
+                local[binding.identifier.upper()] = evaluate(expr, local, location)
             return evaluate(args[-1], local, location)
         if name == "AREAS" and isinstance(args[0], ast.Union):
             return len(args[0].areas)
         if name == "INDEX" and isinstance(args[0], ast.Union):
-            area = int(visit(args[3])) if len(args) > 3 else 1
+            area_index = visit(args[3]) if len(args) > 3 else 1
+            if not isinstance(area_index, (int, float, str)):
+                raise TypeError("Expected a numeric area index")
+            area = int(area_index)
             if not 1 <= area <= len(args[0].areas):
                 return REF
             return apply(name, visit(args[0].areas[area - 1]), *map(visit, args[1:3]))
@@ -202,17 +222,18 @@ def compute(
             return apply(name, visit(args[0]), address, *map(visit, args[2:]))
         if name in ("SUBTOTAL", "AGGREGATE"):
             count = 1 if name == "SUBTOTAL" else 2
-            controls = list(map(visit, args[:count]))
-            for control in controls:
+            controls: list[float] = []
+            for control in map(visit, args[:count]):
                 if isinstance(control, Error):
                     return control
                 if not isinstance(control, (int, float)):
                     return VALUE
+                controls.append(control)
             if len(controls) != count:
                 return VALUE
             skip_nested = name == "SUBTOTAL" or controls[1] < 4
 
-            def values(arg):
+            def values(arg: ast.Expression) -> object:
                 if not skip_nested:
                     return visit(arg)
                 area = resolve_area(arg, location, visit)
@@ -242,7 +263,7 @@ def compute(
         if name in ("IFERROR", "IFNA"):
             value = scalar(visit(args[0]))
 
-            def caught(x):
+            def caught(x: object) -> bool:
                 return isinstance(x, Error) and (name == "IFERROR" or x == NA)
 
             if not any(map(caught, flat(value))):

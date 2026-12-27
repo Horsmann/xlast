@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from io import StringIO
+from pathlib import Path
 from unittest import TestCase
 
 import pytest
@@ -9,7 +12,9 @@ tc = TestCase()
 
 
 @pytest.mark.parametrize("target", ["C8", "Sales!C8", "sales!c8", "'SALES'!$C$8"])
-def test_compute_sales_result_with_different_target_spellings(tmp_path, target, capsys):
+def test_compute_sales_result_with_different_target_spellings(
+    tmp_path: Path, target: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = tmp_path / "sales.json"
     path.write_text(
         r"""{"Sales": {
@@ -25,7 +30,9 @@ def test_compute_sales_result_with_different_target_spellings(tmp_path, target, 
     tc.assertEqual(("500\n", ""), capsys.readouterr())
 
 
-def test_ast_preserves_sheet_name_when_target_case_differs(capsys):
+def test_ast_preserves_sheet_name_when_target_case_differs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     main(['{"Sales":{"C8":"=C5","C5":"North"},"Other":{}}', "--ast", "SALES!c8"])
     tc.assertEqual(
         (
@@ -38,12 +45,16 @@ def test_ast_preserves_sheet_name_when_target_case_differs(capsys):
     )
 
 
-def test_exact_sheet_name_wins_when_only_case_differs(capsys):
+def test_exact_sheet_name_wins_when_only_case_differs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     main(['{"Sales":{"C8":1},"sales":{"C8":2}}', "--compute", "sales!C8"])
     tc.assertEqual(("2\n", ""), capsys.readouterr())
 
 
-def test_compute_from_json_file(tmp_path, capsys):
+def test_compute_from_json_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = tmp_path / "Sales report.json"
     path.write_text(
         '{"Data":{"A1":2,"A2":"=A1*3"},"Report":{"B1":"=SUM(Data!A1:A2)"}}',
@@ -53,7 +64,9 @@ def test_compute_from_json_file(tmp_path, capsys):
     tc.assertEqual(("8\n", ""), capsys.readouterr())
 
 
-def test_ast_from_relative_json_file(tmp_path, monkeypatch, capsys):
+def test_ast_from_relative_json_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "workbook.json").write_text(
         '{"S":{"A1":"München","A2":"=A1"}}', encoding="utf-8"
@@ -82,7 +95,13 @@ def test_ast_from_relative_json_file(tmp_path, monkeypatch, capsys):
         ("[]", "Expected a non-empty JSON object of sheets"),
     ],
 )
-def test_workbook_file_errors(content, message, tmp_path, monkeypatch, capsys):
+def test_workbook_file_errors(
+    content: str | None,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.chdir(tmp_path)
     if content is not None:
         (tmp_path / "book.json").write_text(content, encoding="utf-8")
@@ -99,12 +118,16 @@ def test_workbook_file_errors(content, message, tmp_path, monkeypatch, capsys):
     )
 
 
-def test_compute_counts_empty_sheets_and_preserves_sheet_order(capsys):
+def test_compute_counts_empty_sheets_and_preserves_sheet_order(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     main(['{"Empty":{},"Data":{"A1":"=SHEET()*10+SHEETS()"}}', "--compute", "Data!A1"])
     tc.assertEqual(("22\n", ""), capsys.readouterr())
 
 
-def test_compute_cascading_cross_sheet_ranges_and_origin(capsys):
+def test_compute_cascading_cross_sheet_ranges_and_origin(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     workbook = """{
         "Totals": {"B4": "=SUM('O''Brien Co'!A1:A3)+ROW()", "A1": 99},
         "O'Brien Co": {"$a$1": 2, "A3": "=$A1*C2", "C2": "=COLUMN()"}
@@ -113,7 +136,9 @@ def test_compute_cascading_cross_sheet_ranges_and_origin(capsys):
     tc.assertEqual(("12\n", ""), capsys.readouterr())
 
 
-def test_compute_dynamic_reference_from_stdin(monkeypatch, capsys):
+def test_compute_dynamic_reference_from_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     workbook = '{"My sheet":{"A1":"B2","A2":"=INDIRECT(A1)","B2":"={1,2;3,4}"}}'
     monkeypatch.setattr("sys.stdin", StringIO(workbook))
     main(["--compute", "'My sheet'!A2", "-"])
@@ -123,17 +148,19 @@ def test_compute_dynamic_reference_from_stdin(monkeypatch, capsys):
 @pytest.mark.parametrize(
     "value", ["null", "false", "true", "0", "1.25", '""', '" "', '"München"']
 )
-def test_compute_literal_cell(value, capsys):
+def test_compute_literal_cell(value: str, capsys: pytest.CaptureFixture[str]) -> None:
     main(['{"Sheet":{"A1":' + value + "}}", "--compute", "A1"])
     tc.assertEqual((value + "\n", ""), capsys.readouterr())
 
 
-def test_compute_only_evaluates_selected_branch(capsys):
+def test_compute_only_evaluates_selected_branch(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     main(['{"S":{"A1":"=IF(FALSE,B1,3)","B1":"=1/0"}}', "--compute", "A1"])
     tc.assertEqual(("3\n", ""), capsys.readouterr())
 
 
-def test_compute_entity(capsys):
+def test_compute_entity(capsys: pytest.CaptureFixture[str]) -> None:
     main(
         [r'{"S":{"A1":"=ENTITY(\"Paris\",\"Country\",\"France\")"}}', "--compute", "A1"]
     )
@@ -143,7 +170,9 @@ def test_compute_entity(capsys):
     )
 
 
-def test_ast_large_sparse_range_in_row_order(capsys):
+def test_ast_large_sparse_range_in_row_order(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     workbook = """{
         "S": {"A1": "=Data!XFD1048576:B2"},
         "Data": {"A2": 1, "XFD1048576": 2, "AA2": 3, "Z2": 4}
@@ -162,7 +191,9 @@ def test_ast_large_sparse_range_in_row_order(capsys):
     )
 
 
-def test_ast_follows_range_and_shared_reference_once_and_skips_unrelated_cells(capsys):
+def test_ast_follows_range_and_shared_reference_once_and_skips_unrelated_cells(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     workbook = """{
         "Total": {"B2": "=SUM(Rates!A1:A3)", "A1": "=invalid"},
         "Rates": {"A1": 2, "A3": "=$a1+4"}
@@ -185,7 +216,9 @@ def test_ast_follows_range_and_shared_reference_once_and_skips_unrelated_cells(c
     )
 
 
-def test_ast_includes_inactive_branch_and_terminates_on_cycle(capsys):
+def test_ast_includes_inactive_branch_and_terminates_on_cycle(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     main(['{"S":{"A1":"=IF(FALSE,B1,3)","B1":"=A1"}}', "--ast", "A1"])
     tc.assertEqual(
         (
@@ -202,7 +235,7 @@ def test_ast_includes_inactive_branch_and_terminates_on_cycle(capsys):
     )
 
 
-def test_ast_for_blank_target(capsys):
+def test_ast_for_blank_target(capsys: pytest.CaptureFixture[str]) -> None:
     main(['{"S":{"B1":null}}', "--ast", "B1"])
     tc.assertEqual(
         ('{"root": "S!B1", "cells": {"S!B1": {"value": null}}}\n', ""),
@@ -275,7 +308,9 @@ def test_ast_for_blank_target(capsys):
         ),
     ],
 )
-def test_cli_errors(arguments, message, capsys):
+def test_cli_errors(
+    arguments: list[str], message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     with tc.assertRaises(SystemExit) as error:
         main(arguments)
     tc.assertEqual(2, error.exception.code)
