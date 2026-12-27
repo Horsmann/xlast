@@ -1,4 +1,4 @@
-"""Inspect or recalculate a cell in a JSON workbook."""
+"""Check formula syntax or inspect and recalculate cells in a JSON workbook."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ from typing import Optional
 from .compute import compute
 from .compute.references import addresses, anchor, bounds, cell_from_key, column_number
 from .tree.ast import Cell, Range
-from .tree.parser import parse
+from .tree.parser import check, parse
 
 
 def _read_workbook(source: str) -> object:
@@ -156,7 +156,9 @@ def _json_value(value: object) -> dict[str, object]:
 def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(prog="xlast", description=__doc__)
     parser.add_argument(
-        "workbook", help="path to a JSON workbook, inline JSON, or - for stdin"
+        "workbook",
+        nargs="?",
+        help="path to a JSON workbook, inline JSON, or - for stdin",
     )
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument(
@@ -165,8 +167,22 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     actions.add_argument(
         "--compute", metavar="CELL", help="recalculate and print the value"
     )
+    actions.add_argument(
+        "--check", metavar="FORMULA", help="check formula syntax without a workbook"
+    )
     parser.epilog = "Use Sheet!A1, or just A1 for a single sheet. Output is JSON."
     args = parser.parse_args(argv)
+
+    if args.check is not None:
+        if args.workbook is not None:
+            parser.error("--check takes a formula without a workbook")
+        verdict = check(args.check)
+        print(json.dumps(asdict(verdict), ensure_ascii=False))
+        if not verdict.valid:
+            parser.exit(1)
+        return
+    if args.workbook is None:
+        parser.error("a workbook is required for --ast and --compute")
 
     try:
         sheets = _read_workbook(args.workbook)

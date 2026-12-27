@@ -10,6 +10,29 @@ from xlast import main
 
 tc = TestCase()
 
+USAGE = "usage: xlast [-h] (--ast CELL | --compute CELL | --check FORMULA) [workbook]\n"
+
+
+def test_check_without_workbook(capsys: pytest.CaptureFixture[str]) -> None:
+    main(["--check", "=SUM(Data!A1:A2)"])
+    tc.assertEqual(
+        ('{"valid": true, "message": null, "position": null}\n', ""),
+        capsys.readouterr(),
+    )
+
+
+def test_check_invalid_formula(capsys: pytest.CaptureFixture[str]) -> None:
+    with tc.assertRaises(SystemExit) as error:
+        main(["--check", "=A1+"])
+    tc.assertEqual(1, error.exception.code)
+    tc.assertEqual(
+        (
+            """{"valid": false, "message": "Expected an expression after '+'", "position": 5}\n""",
+            "",
+        ),
+        capsys.readouterr(),
+    )
+
 
 @pytest.mark.parametrize("target", ["C8", "Sales!C8", "sales!c8", "'SALES'!$C$8"])
 def test_compute_sales_result_with_different_target_spellings(
@@ -111,8 +134,7 @@ def test_workbook_file_errors(
     tc.assertEqual(
         (
             "",
-            "usage: xlast [-h] (--ast CELL | --compute CELL) workbook\n"
-            f"xlast: error: {message}\n",
+            f"{USAGE}xlast: error: {message}\n",
         ),
         capsys.readouterr(),
     )
@@ -246,7 +268,14 @@ def test_ast_for_blank_target(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.parametrize(
     "arguments, message",
     [
-        (["{}"], "one of the arguments --ast --compute is required"),
+        (["{}"], "one of the arguments --ast --compute --check is required"),
+        (["--ast", "A1"], "a workbook is required for --ast and --compute"),
+        (["--compute", "A1"], "a workbook is required for --ast and --compute"),
+        (["{}", "--check", "=1"], "--check takes a formula without a workbook"),
+        (
+            ["--ast", "A1", "--check", "=1"],
+            "argument --check: not allowed with argument --ast",
+        ),
         (
             ["{}", "--ast", "A1", "--compute", "A1"],
             "argument --compute: not allowed with argument --ast",
@@ -317,8 +346,7 @@ def test_cli_errors(
     tc.assertEqual(
         (
             "",
-            "usage: xlast [-h] (--ast CELL | --compute CELL) workbook\n"
-            f"xlast: error: {message}\n",
+            f"{USAGE}xlast: error: {message}\n",
         ),
         capsys.readouterr(),
     )

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Check formula syntax without a workbook using `xlast.check()` or
+  `xlast --check '=A1+B1'`. Invalid formulas report the first error and
+  its character position when available.
+- The parser now rejects unknown error literals and nonliteral expressions
+  in array constants.
+
 ## 0.1.0 [2026-12-27]
 
 The first release of xlast lets you inspect and recalculate Excel formulas

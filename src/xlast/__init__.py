@@ -29,13 +29,14 @@ from .tree.ast import (
     Union,
 )
 from .tree.functions import NATIVE_FUNCTIONS
-from .tree.parser import parse
+from .tree.parser import CheckResult, check, parse
 
 __all__ = [
     "Add",
     "ArrayConstant",
     "Boolean",
     "Cell",
+    "CheckResult",
     "Concatenate",
     "Divide",
     "Equal",
@@ -60,6 +61,7 @@ __all__ = [
     "Subtract",
     "Text",
     "Union",
+    "check",
     "main",
     "parse",
 ]

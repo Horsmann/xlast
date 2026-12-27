@@ -37,7 +37,7 @@ On the second call, xlast recalculates `Data!A2` as 15 and adds it to 5.
 Neither formula needs a saved result.
 
 An AI agent that writes Excel workbooks can use these same checks before
-saving a file. It can call `parse()` to check formula syntax, then use
+saving a file. It can call [`check()`](#check-formula-syntax) to check formula syntax, then use
 `compute()` to verify that the report total changes from 8 to 20 when
 the input changes. The agent can reuse xlast for each workbook without
 writing its own calculation code for every formula.
@@ -98,6 +98,29 @@ include empty sheets.
   A final scalar `#DIV/0!` raises `ZeroDivisionError`. Other Excel errors
   return their spelling, such as `"#N/A"`.
 
+## Check formula syntax
+
+Use `check()` to validate a formula without a workbook. It returns a
+`CheckResult` with the first syntax error and its one-based character
+position, counting the leading `=`. A position just past the end means
+the formula ended too soon.
+
+```python
+from xlast import check
+
+assert check("=SUM(A1:A5)").valid
+
+result = check("=A1+")
+assert not result.valid
+assert result.message == "Expected an expression after '+'"
+assert result.position == 5
+```
+
+The check uses xlast's parser and its supported Excel syntax. Use commas
+between arguments. A successful check leaves `message` and `position` as
+`None`. It doesn't resolve references, check function signatures, or run
+calculations. For example, `=1/0` and `=tools.Score(A1)` both pass.
+
 ## Inspect a formula
 
 `parse(formula)` returns the root of an abstract syntax tree (AST). Each
@@ -153,7 +176,22 @@ but evaluating an unknown function raises `NotImplementedError`.
 
 ## Command line
 
-The CLI groups cells by sheet. Save the following JSON as `workbook.json`.
+Pass a formula directly to `--check`. Quote it to keep the shell from
+interpreting operators or expanding `$` in cell addresses.
+
+```sh
+xlast --check '=SUM(A1:A5)'
+# {"valid": true, "message": null, "position": null}
+
+xlast --check '=A1+'
+# {"valid": false, "message": "Expected an expression after '+'", "position": 5}
+```
+
+`--check` writes JSON to standard output and exits with code 0 for valid
+syntax or 1 for invalid syntax. Incorrect CLI usage exits with code 2.
+
+For `--compute` and `--ast`, the CLI groups cells by sheet.
+Save the following JSON as `workbook.json`.
 Each sheet maps local A1 addresses to numbers, strings, booleans, or `null`
 for blanks.
 
