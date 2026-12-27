@@ -1,0 +1,290 @@
+"""Annuities, cash flows, depreciation, and fixed-income calculations."""
+
+import math
+from functools import partial
+
+from .dates import days360, shift, yearfrac
+from .numeric import rounded
+from .values import NUM, flat
+
+
+def annuity(rate, n, due):
+    return (
+        n if rate == 0 else (1 + rate * due) * math.expm1(n * math.log1p(rate)) / rate
+    )
+
+
+def payment(rate, n, pv, fv=0, due=0):
+    return -(pv * (1 + rate) ** n + fv) / annuity(rate, n, due)
+
+
+def future(rate, n, pmt, pv=0, due=0):
+    return -pv * (1 + rate) ** n - pmt * annuity(rate, n, due)
+
+
+def periods(rate, pmt, pv, fv=0, due=0):
+    if not rate:
+        return -(pv + fv) / pmt
+    payments = pmt * (1 + rate * due) / rate
+    return math.log((payments - fv) / (payments + pv)) / math.log1p(rate)
+
+
+def interest(rate, period, n, pv, fv=0, due=0):
+    if not 1 <= period <= n:
+        return NUM
+    if period == 1 and due:
+        return 0
+    pmt = payment(rate, n, pv, fv, due)
+    return rate * future(rate, period - 1, pmt, pv, due) / (1 + rate * due)
+
+
+def principal(rate, period, n, pv, fv=0, due=0):
+    return payment(rate, n, pv, fv, due) - interest(rate, period, n, pv, fv, due)
+
+
+def cumulative(fn, rate, n, pv, start, end, due):
+    return sum(fn(rate, k, n, pv, 0, due) for k in range(start, end + 1))
+
+
+def solve(fn, guess=0.1):
+    """Newton iteration with a numerical derivative and a rate floor of -1."""
+    rate = guess
+    for _ in range(100):
+        value = fn(rate)
+        if abs(value) < 1e-11:
+            return rate
+        step = 1e-6 * max(1, abs(rate))
+        slope = (fn(rate + step) - value) / step
+        if not slope:
+            return NUM
+        new = rate - value / slope
+        if abs(new - rate) < 1e-13:
+            return new
+        rate = new if new > -1 else (rate - 1) / 2
+    return NUM
+
+
+def npv(rate, *values):
+    return sum(v / (1 + rate) ** i for i, v in enumerate(flat(*values), 1))
+
+
+def xnpv(rate, values, dates):
+    times = list(flat(dates))
+    return sum(
+        v / (1 + rate) ** ((t - times[0]) / 365)
+        for v, t in zip(flat(values), times, strict=True)
+    )
+
+
+def irr(values, guess=0.1):
+    flows = list(flat(values))
+    if not min(flows) < 0 < max(flows):
+        return NUM
+    return solve(lambda r: sum(v / (1 + r) ** k for k, v in enumerate(flows)), guess)
+
+
+def mirr(values, finance, reinvest):
+    flows = list(flat(values))
+    n = len(flows) - 1
+    income = sum(max(0, v) * (1 + reinvest) ** (n - i) for i, v in enumerate(flows))
+    cost = sum(max(0, -v) / (1 + finance) ** i for i, v in enumerate(flows))
+    return (income / cost) ** (1 / n) - 1
+
+
+def declining(cost, salvage, life, period, month=12):
+    rate = rounded(1 - (salvage / cost) ** (1 / life), 3)
+    amount = cost * rate * month / 12
+    for i in range(2, period + 1):
+        cost -= amount
+        amount = cost * rate * ((12 - month) / 12 if i > life else 1)
+    return amount
+
+
+def variable(cost, salvage, life, start, end, factor=2, no_switch=False):
+    if not 0 <= start <= end <= life:
+        return NUM
+    total = 0
+    for i in range(math.ceil(end)):
+        amount = min(cost - salvage, cost * factor / life)
+        if not no_switch:
+            amount = max(amount, (cost - salvage) / (life - i))
+        total += amount * max(0, min(end, i + 1) - max(start, i))
+        cost -= amount
+    return total
+
+
+def amortize(
+    cost, purchase, first, salvage, period, rate, basis=0, *, accelerated=False
+):
+    life = 1 / rate
+    if accelerated:
+        rate *= 2.5 if life > 6 else 2 if life >= 5 else 1.5 if life >= 3 else 1
+    amount = cost * rate * yearfrac(purchase, first, basis)
+    balance = cost
+    for i in range(period + 1):
+        if i:
+            amount = (balance if accelerated else cost) * rate
+        amount = min(amount, balance - salvage)
+        if accelerated:
+            amount = rounded(amount)
+        balance -= amount
+    return amount
+
+
+def coupons(settlement, maturity, frequency, basis=0):
+    if frequency not in (1, 2, 4) or settlement >= maturity:
+        raise ValueError("Invalid coupon schedule")
+    months = 12 // frequency
+    count = 1
+    previous = shift(maturity, -months)
+    while previous > settlement:
+        count += 1
+        previous = shift(maturity, -months * count)
+    following = shift(maturity, -months * (count - 1))
+    elapsed = (
+        days360(previous, settlement, basis == 4)
+        if basis in (0, 4)
+        else settlement - previous
+    )
+    period = (
+        following - previous if basis == 1 else (365 if basis == 3 else 360) / frequency
+    )
+    remaining = period - elapsed if basis in (0, 4) else following - settlement
+    return elapsed, period, remaining, following, count, previous
+
+
+def bond(
+    settlement, maturity, rate, yld, redemption, frequency, basis=0, *, duration=False
+):
+    accrued, period, left, _, count, _ = coupons(settlement, maturity, frequency, basis)
+    payment = 100 * rate / frequency
+    discount = 1 + yld / frequency
+    if count == 1 and not duration:
+        return (redemption + payment) / (
+            1 + yld * left / period / frequency
+        ) - payment * accrued / period
+    price = weighted = 0
+    for i in range(count):
+        t = i + left / period
+        cash = (payment + (redemption if i == count - 1 else 0)) / discount**t
+        price += cash
+        weighted += cash * t
+    return (
+        weighted / (frequency * price)
+        if duration
+        else price - payment * accrued / period
+    )
+
+
+def duration(s, m, r, y, f, b=0):
+    return bond(s, m, r, y, 100, f, b, duration=True)
+
+
+def maturity_price(s, m, issue, rate, yld, basis=0):
+    return 100 * (
+        (1 + yearfrac(issue, m, basis) * rate) / (1 + yearfrac(s, m, basis) * yld)
+        - yearfrac(issue, s, basis) * rate
+    )
+
+
+def maturity_yield(s, m, issue, rate, price, basis=0):
+    return (
+        (1 + yearfrac(issue, m, basis) * rate)
+        / (price / 100 + yearfrac(issue, s, basis) * rate)
+        - 1
+    ) / yearfrac(s, m, basis)
+
+
+def odd_last(s, m, last, rate, yld, redemption, frequency, basis=0):
+    accrued = 100 * rate * yearfrac(last, s, basis)
+    final = redemption + 100 * rate * yearfrac(last, m, basis)
+    return final / (1 + yld * yearfrac(s, m, basis)) - accrued
+
+
+def odd_first(s, m, issue, first, rate, yld, redemption, frequency, basis=0):
+    periods = round(yearfrac(first, m, basis) * frequency)
+    discount = 1 + yld / frequency
+    delay = frequency * yearfrac(s, first, basis)
+    value = 100 * rate * yearfrac(issue, first, basis) + redemption / discount**periods
+    value += sum(100 * rate / frequency / discount**i for i in range(1, periods + 1))
+    return value / discount**delay - 100 * rate * yearfrac(issue, s, basis)
+
+
+def dollar(value, fraction, *, decimal):
+    scale = 10 ** math.ceil(math.log10(fraction))
+    whole = math.trunc(value)
+    return whole + (value - whole) * (scale / fraction if decimal else fraction / scale)
+
+
+SCALARS = {
+    "FV": future,
+    "PMT": payment,
+    "IPMT": interest,
+    "PPMT": principal,
+    "NPER": periods,
+    "ISPMT": lambda r, k, n, pv: -pv * r * (1 - k / n),
+    "CUMIPMT": partial(cumulative, interest),
+    "CUMPRINC": partial(cumulative, principal),
+    "PV": lambda r, n, pmt, fv=0, due=0: -(fv + pmt * annuity(r, n, due))
+    / (1 + r) ** n,
+    "RATE": lambda n, pmt, pv, fv=0, due=0, guess=0.1: solve(
+        lambda r: future(r, n, pmt, pv, due) - fv, guess
+    ),
+    "RRI": lambda n, pv, fv: (fv / pv) ** (1 / n) - 1,
+    "PDURATION": lambda r, pv, fv: math.log(fv / pv) / math.log1p(r),
+    "EFFECT": lambda r, n: (1 + r / n) ** n - 1,
+    "NOMINAL": lambda r, n: n * ((1 + r) ** (1 / n) - 1),
+    "DOLLARDE": partial(dollar, decimal=True),
+    "DOLLARFR": partial(dollar, decimal=False),
+    "DB": declining,
+    "DDB": lambda c, s, n, k, f=2: variable(c, s, n, k - 1, k, f, True),
+    "VDB": variable,
+    "SLN": lambda c, s, n: (c - s) / n,
+    "SYD": lambda c, s, n, k: (c - s) * 2 * (n - k + 1) / (n * (n + 1)),
+    "AMORDEGRC": partial(amortize, accelerated=True),
+    "AMORLINC": amortize,
+    "ACCRINT": lambda issue, first, s, r, par=1000, f=2, b=0, method=True: par
+    * r
+    * yearfrac(issue if method or s <= first else first, s, b),
+    "ACCRINTM": lambda issue, s, r, par=1000, b=0: par * r * yearfrac(issue, s, b),
+    "PRICE": bond,
+    "YIELD": lambda s, m, r, p, v, f, b=0: solve(
+        lambda y: bond(s, m, r, y, v, f, b) - p
+    ),
+    "DURATION": duration,
+    "MDURATION": lambda s, m, r, y, f, b=0: duration(s, m, r, y, f, b) / (1 + y / f),
+    "PRICEMAT": maturity_price,
+    "YIELDMAT": maturity_yield,
+    "ODDFPRICE": odd_first,
+    "ODDFYIELD": lambda s, m, i, first, r, p, v, f, b=0: solve(
+        lambda y: odd_first(s, m, i, first, r, y, v, f, b) - p
+    ),
+    "ODDLPRICE": odd_last,
+    "ODDLYIELD": lambda s, m, last, r, p, v, f, b=0: solve(
+        lambda y: odd_last(s, m, last, r, y, v, f, b) - p
+    ),
+    "DISC": lambda s, m, p, v, b=0: (1 - p / v) / yearfrac(s, m, b),
+    "PRICEDISC": lambda s, m, d, v, b=0: v * (1 - d * yearfrac(s, m, b)),
+    "INTRATE": lambda s, m, p, v, b=0: (v / p - 1) / yearfrac(s, m, b),
+    "YIELDDISC": lambda s, m, p, v, b=0: (v / p - 1) / yearfrac(s, m, b),
+    "RECEIVED": lambda s, m, p, d, b=0: p / (1 - d * yearfrac(s, m, b)),
+    "TBILLEQ": lambda s, m, d: 365 * d / (360 - d * (m - s)),
+    "TBILLPRICE": lambda s, m, d: 100 * (1 - d * (m - s) / 360),
+    "TBILLYIELD": lambda s, m, p: (100 / p - 1) * 360 / (m - s),
+}
+for i, name in enumerate(
+    "COUPDAYBS COUPDAYS COUPDAYSNC COUPNCD COUPNUM COUPPCD".split()
+):
+    SCALARS[name] = lambda *args, index=i: coupons(*args)[index]
+
+FUNCTIONS = {
+    "NPV": npv,
+    "XNPV": xnpv,
+    "MIRR": mirr,
+    "IRR": irr,
+    "XIRR": lambda values, dates, guess=0.1: solve(
+        lambda r: xnpv(r, values, dates), guess
+    ),
+    "FVSCHEDULE": lambda principal, rates: principal
+    * math.prod(1 + r for r in flat(rates)),
+}
