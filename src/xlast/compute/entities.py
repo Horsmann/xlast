@@ -1,8 +1,9 @@
 """Values that carry Excel display metadata or named fields."""
 
 from dataclasses import dataclass, field, replace
+from typing import Optional
 
-from .values import Error, column, flat
+from .values import Error, column, flat, strict_zip
 
 FIELD_ERROR = Error("#FIELD!")
 
@@ -35,7 +36,7 @@ def format_number(value, number_format=None):
 class Entity:
     text: object
     fields: dict[str, object] = field(default_factory=dict)
-    icon: str | None = None
+    icon: Optional[str] = None
 
     def key(self, name):
         return next((k for k in self.fields if k.casefold() == name.casefold()), name)
@@ -44,8 +45,8 @@ class Entity:
 def set_fields(value, *pairs):
     entity = value if isinstance(value, Entity) else Entity(value)
     fields = entity.fields.copy()
-    for names, values in zip(pairs[::2], pairs[1::2], strict=True):
-        for name, item in zip(flat(names), flat(values), strict=True):
+    for names, values in strict_zip(pairs[::2], pairs[1::2]):
+        for name, item in strict_zip(flat(names), flat(values)):
             fields[entity.key(name)] = item
     return replace(entity, fields=fields)
 

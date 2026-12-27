@@ -1,14 +1,18 @@
 # xlast
 
-**Recalculate Excel formulas in pure Python.** xlast is a lightweight
-formula engine with **zero third-party runtime dependencies**. You can
-calculate cell values even if nobody has ever opened the workbook in Excel.
+**Inspect and recalculate Excel formulas in pure Python.** The name
+**xlast** combines **XL** (Excel) and **AST** (abstract syntax tree).
+The tree represents a formula's operations and cell references so you
+can [inspect its structure](#inspect-a-formula) before evaluating it.
+xlast has **zero third-party runtime dependencies**.
 
-An `.xlsx` file can store a [cached result](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-formulas)
-alongside each formula. A file reader can return that saved value, but it
-may be missing in a newly generated workbook or stale after an input changes.
-xlast follows cell references across sheets and computes the result from
-the formulas and current inputs you supply.
+xlast bridges the gap between **reading a workbook** and **recalculating
+its formulas**. When you load an `.xlsx` file with pandas, Polars, or
+openpyxl, a formula's [cached result](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-formulas)
+may be missing in a new workbook or stale after an input changes. Use a
+reader that preserves formula text, then pass the formulas and current
+cell values to xlast. It follows references across sheets and calculates
+fresh results without opening Excel.
 
 ## Quick start
 
@@ -32,6 +36,12 @@ assert compute("=Report!B1", cells) == 20
 On the second call, xlast recalculates `Data!A2` as 15 and adds it to 5.
 Neither formula needs a saved result.
 
+An AI agent that writes Excel workbooks can use these same checks before
+saving a file. It can call `parse()` to check formula syntax, then use
+`compute()` to verify that the report total changes from 8 to 20 when
+the input changes. The agent can reuse xlast for each workbook without
+writing its own calculation code for every formula.
+
 xlast works with cell data in memory and doesn't open or save workbook files.
 Starting with an `.xlsx` file? The [standalone conversion example](#convert-an-xlsx-file-to-json)
 shows how to prepare input for the [command line](#command-line).
@@ -39,7 +49,7 @@ You can also [inspect a formula](#inspect-a-formula) with `parse()`.
 
 ## Installation
 
-xlast requires Python 3.11 or later. To install a published release of the
+xlast requires Python 3.9 or later. To install a published release of the
 library and CLI from PyPI, run
 
 ```sh

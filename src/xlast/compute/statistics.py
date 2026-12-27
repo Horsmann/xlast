@@ -2,10 +2,12 @@
 
 import math
 import statistics as stats
+import sys
 from bisect import bisect_left
+from collections import namedtuple
 from functools import partial
 
-from .values import NA, NUM, OMITTED, VALUE, column, elementwise, flat, grid
+from .values import NA, NUM, OMITTED, VALUE, column, elementwise, flat, grid, strict_zip
 
 
 def rank(x, data, order=0, average=False):
@@ -40,7 +42,7 @@ def frequency(data, bins):
 def probability(x, p, lower, upper=None):
     if upper is None:
         upper = lower
-    pairs = list(zip(flat(x), flat(p), strict=True))
+    pairs = list(strict_zip(flat(x), flat(p)))
     if not math.isclose(sum(weight for _, weight in pairs), 1) or any(
         not 0 <= w <= 1 for _, w in pairs
     ):
@@ -48,12 +50,33 @@ def probability(x, p, lower, upper=None):
     return sum(weight for value, weight in pairs if lower <= value <= upper)
 
 
+_Regression = namedtuple("_Regression", "slope intercept")
+
+
+def _paired_sums(x, y, center=True):
+    """Compute sums of products for statistics missing on older Python versions."""
+    if len(x) != len(y) or len(x) < 2:
+        raise ValueError("Expected at least two paired observations")
+    mean_x = stats.fmean(x) if center else 0.0
+    mean_y = stats.fmean(y) if center else 0.0
+    xx = math.fsum((a - mean_x) ** 2 for a in x)
+    yy = math.fsum((b - mean_y) ** 2 for b in y)
+    xy = math.fsum((a - mean_x) * (b - mean_y) for a, b in zip(x, y))
+    return mean_x, mean_y, xx, yy, xy
+
+
 def regression(y, x=None, const=True, log=False):
     values = list(flat(y))
     if log:
         values = list(map(math.log, values))
     times = range(1, len(values) + 1) if x is None or x is OMITTED else list(flat(x))
-    return stats.linear_regression(times, values, proportional=not const)
+    if sys.version_info >= (3, 11):
+        return stats.linear_regression(times, values, proportional=not const)
+    mean_x, mean_y, xx, _, xy = _paired_sums(times, values, center=const)
+    if not xx:
+        raise ValueError("Cannot fit a slope without variation in x")
+    slope = xy / xx
+    return _Regression(slope, mean_y - slope * mean_x)
 
 
 def trend(y, x=None, new=None, const=True, *, log=False):
@@ -74,23 +97,30 @@ def trend(y, x=None, new=None, const=True, *, log=False):
 
 def steyx(y, x):
     slope, intercept = regression(y, x)
-    errors = [
-        v - (slope * t + intercept) for v, t in zip(flat(y), flat(x), strict=True)
-    ]
+    errors = [v - (slope * t + intercept) for v, t in strict_zip(flat(y), flat(x))]
     return math.sqrt(sum(e * e for e in errors) / (len(errors) - 2))
 
 
 def covariance(x, y, population=False):
     a, b = list(flat(x)), list(flat(y))
-    return stats.covariance(a, b) * ((len(a) - 1) / len(a) if population else 1)
+    if sys.version_info >= (3, 10):
+        return stats.covariance(a, b) * ((len(a) - 1) / len(a) if population else 1)
+    _, _, _, _, xy = _paired_sums(a, b)
+    return xy / (len(a) if population else len(a) - 1)
 
 
 def correlation(x, y):
-    return stats.correlation(list(flat(x)), list(flat(y)))
+    a, b = list(flat(x)), list(flat(y))
+    if sys.version_info >= (3, 10):
+        return stats.correlation(a, b)
+    _, _, xx, yy, xy = _paired_sums(a, b)
+    if not xx or not yy:
+        raise ValueError("Cannot correlate constant values")
+    return xy / (math.sqrt(xx) * math.sqrt(yy))
 
 
 def seasonality(values, timeline):
-    data = [y for _, y in sorted(zip(flat(timeline), flat(values), strict=True))]
+    data = [y for _, y in sorted(strict_zip(flat(timeline), flat(values)))]
     # A repeating pattern in first differences survives a linear trend.
     diffs = [b - a for a, b in zip(data, data[1:])]
     if not diffs or not stats.pvariance(diffs):
@@ -104,7 +134,7 @@ def seasonality(values, timeline):
 
 def smoothing(values, timeline, period):
     """Fit additive level, trend and seasonal components on a regular timeline."""
-    pairs = sorted(zip(flat(timeline), flat(values), strict=True))
+    pairs = sorted(strict_zip(flat(timeline), flat(values)))
     times, data = zip(*pairs)
     step = times[1] - times[0]
     if step <= 0 or any(b - a != step for a, b in zip(times, times[1:])):

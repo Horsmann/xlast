@@ -1,6 +1,7 @@
 import operator
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
+from typing import Optional
 
 from ..tree import ast
 from ..tree.parser import parse
@@ -82,9 +83,9 @@ def compute(
     formula: str,
     sheet_data: Mapping[str, object],
     *,
-    providers: Mapping[str, Callable] | None = None,
+    providers: Optional[Mapping[str, Callable]] = None,
     origin: str = "A1",
-    sheet_names: Sequence[str] | None = None,
+    sheet_names: Optional[Sequence[str]] = None,
 ) -> object:
     """Recalculate a formula. Pass sheet_names to include empty sheets in workbook order."""
     active = set()

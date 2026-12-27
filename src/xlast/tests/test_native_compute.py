@@ -88,6 +88,8 @@ def test_provider_error_in_lambda():
         ("=CHOOSECOLS(SEQUENCE(1),1)", 1),
         ("=XLOOKUP(1,{1;2},{3;4},NA())", 3),
         ("=SUMPRODUCT({1,2},{1,#N/A})", "#N/A"),
+        ("=SUMXMY2({1},{1,2})", "#NUM!"),
+        ("=SUMXMY2({1,2},{1})", "#NUM!"),
         ("=AGGREGATE(9,#N/A,1)", "#N/A"),
         ('=SUM(1,TRUE,"3")', 5),
         ('=SUM({1,TRUE,"3"})', 1),
@@ -97,6 +99,25 @@ def test_provider_error_in_lambda():
     ],
 )
 def test_array_and_aggregate_boundaries(formula, expected):
+    tc.assertEqual(expected, compute(formula, {}))
+
+
+@pytest.mark.parametrize(
+    "formula,expected",
+    [
+        ("=LINEST({2,5,8})", [[3, -1]]),
+        ("=LINEST({3,4},{1,2},FALSE)", [[2.2, 0]]),
+        ("=LINEST({4,4},{0,0},FALSE)", "#NUM!"),
+        ("=LINEST({2},{1},FALSE)", "#NUM!"),
+        ("=LINEST({2,3},{1,1})", "#NUM!"),
+        ("=LINEST({1,2},{1},FALSE)", "#NUM!"),
+        ("=CORREL({1,1},{1,2})", "#NUM!"),
+        ("=CORREL({1,2},{1})", "#NUM!"),
+        ("=COVARIANCE.S({1},{1})", "#NUM!"),
+        ("=COVARIANCE.S({1,2},{1,2,3})", "#NUM!"),
+    ],
+)
+def test_paired_statistics(formula, expected):
     tc.assertEqual(expected, compute(formula, {}))
 
 

@@ -1,9 +1,24 @@
 """Internal values. A grid is a list of rows, a blank is None."""
 
 import math
+import sys
 from dataclasses import dataclass
+from functools import partial
+from itertools import zip_longest
 
 OMITTED = object()
+
+if sys.version_info >= (3, 10):
+    strict_zip = partial(zip, strict=True)
+else:
+
+    def strict_zip(*iterables):
+        """Reject mismatched ranges on Python 3.9, including one-shot iterators."""
+        missing = object()
+        for row in zip_longest(*iterables, fillvalue=missing):
+            if any(item is missing for item in row):
+                raise ValueError("Expected equally sized ranges")
+            yield row
 
 
 @dataclass(frozen=True)
@@ -35,7 +50,7 @@ def column(values):
 
 
 def transpose(value):
-    return [list(row) for row in zip(*grid(value), strict=True)]
+    return [list(row) for row in strict_zip(*grid(value))]
 
 
 def scalar(value):

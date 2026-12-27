@@ -5,7 +5,7 @@ from functools import partial
 
 from .dates import days360, shift, yearfrac
 from .numeric import rounded
-from .values import NUM, flat
+from .values import NUM, flat, strict_zip
 
 
 def annuity(rate, n, due):
@@ -72,7 +72,7 @@ def xnpv(rate, values, dates):
     times = list(flat(dates))
     return sum(
         v / (1 + rate) ** ((t - times[0]) / 365)
-        for v, t in zip(flat(values), times, strict=True)
+        for v, t in strict_zip(flat(values), times)
     )
 
 

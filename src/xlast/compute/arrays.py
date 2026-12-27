@@ -18,6 +18,7 @@ from .values import (
     flat,
     grid,
     key,
+    strict_zip,
     transpose,
 )
 
@@ -177,7 +178,7 @@ def fold(initial, array, fn, scan=False):
 
 def groupby(labels, data, fn, headers=0, totals=0, order=1):
     groups = defaultdict(list)
-    for label, value in zip(flat(labels), flat(data), strict=True):
+    for label, value in strict_zip(flat(labels), flat(data)):
         groups[label].append(value)
     rows = [
         [label, fn(column(groups[label]))]
@@ -190,7 +191,7 @@ def groupby(labels, data, fn, headers=0, totals=0, order=1):
 
 def pivotby(labels, columns, data, fn, headers=0, row_totals=0, order=1, col_totals=0):
     groups = defaultdict(list)
-    for r, c, v in zip(flat(labels), flat(columns), flat(data), strict=True):
+    for r, c, v in strict_zip(flat(labels), flat(columns), flat(data)):
         groups[r, c].append(v)
     keys = sorted(set(flat(columns)))
     result = [["", *keys]]

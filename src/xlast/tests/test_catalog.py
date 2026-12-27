@@ -578,9 +578,9 @@ def test_calculation(name):
         tc.assertAlmostEqual(float(expected), float(result), places=8)
     elif name in {"LINEST", "LOGEST", "TREND"}:
         tc.assertEqual(len(expected), len(result))
-        for actual_row, expected_row in zip(result, expected, strict=True):
+        for actual_row, expected_row in zip(result, expected):
             tc.assertEqual(len(expected_row), len(actual_row))
-            for actual, target in zip(actual_row, expected_row, strict=True):
+            for actual, target in zip(actual_row, expected_row):
                 tc.assertAlmostEqual(target, actual, delta=1e-8 + abs(target) * 1e-7)
     elif isinstance(expected, (int, float)):
         tc.assertNotIsInstance(result, bool)

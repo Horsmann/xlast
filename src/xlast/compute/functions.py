@@ -32,13 +32,13 @@ def now():
 
 
 def info(key):
-    match key.lower():
-        case "recalc":
-            return "Automatic"
-        case "system":
-            return "mac" if platform.system() == "Darwin" else "pcdos"
-        case "osversion":
-            return platform.platform()
+    key = key.lower()
+    if key == "recalc":
+        return "Automatic"
+    if key == "system":
+        return "mac" if platform.system() == "Darwin" else "pcdos"
+    if key == "osversion":
+        return platform.platform()
     return VALUE
 
 

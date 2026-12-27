@@ -3,7 +3,7 @@
 import math
 import statistics as stats
 
-from .values import NUM, flat, grid
+from .values import NUM, flat, grid, strict_zip
 
 normal = stats.NormalDist()
 
@@ -201,7 +201,7 @@ def chi_test(observed, expected):
     r, c = len(rows), len(rows[0])
     df = (r - 1) * (c - 1) or max(r, c) - 1
     statistic = sum(
-        (x - y) ** 2 / y for x, y in zip(flat(observed), flat(expected), strict=True)
+        (x - y) ** 2 / y for x, y in strict_zip(flat(observed), flat(expected))
     )
     return 1 - gamma_dist(statistic, df / 2, 2, True)
 
@@ -216,7 +216,7 @@ def t_test(a, b, tails, kind):
     x, y = list(flat(a)), list(flat(b))
     n, m = len(x), len(y)
     if kind == 1:
-        diffs = [v - w for v, w in zip(x, y, strict=True)]
+        diffs = [v - w for v, w in strict_zip(x, y)]
         df = n - 1
         se = stats.stdev(diffs) / math.sqrt(n)
     elif kind == 2:

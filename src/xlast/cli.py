@@ -7,6 +7,7 @@ import sys
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import asdict, fields, is_dataclass
+from typing import Optional
 
 from .compute import compute
 from .compute.references import addresses, anchor, bounds, cell_from_key, column_number
@@ -152,7 +153,7 @@ def _json_value(value):
     raise TypeError("The formula did not return a JSON value")
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(prog="xlast", description=__doc__)
     parser.add_argument(
         "workbook", help="path to a JSON workbook, inline JSON, or - for stdin"

@@ -6,7 +6,19 @@ import re
 import statistics as stats
 from functools import partial
 
-from .values import DIV, NA, NUM, VALUE, Error, column, flat, grid, is_number, key
+from .values import (
+    DIV,
+    NA,
+    NUM,
+    VALUE,
+    Error,
+    column,
+    flat,
+    grid,
+    is_number,
+    key,
+    strict_zip,
+)
 
 
 def matches(value, criterion):
@@ -252,14 +264,12 @@ FUNCTIONS = {
     "PERCENTOF": lambda a, b: reduce_values("SUM", a) / reduce_values("SUM", b),
     "SUMPRODUCT": sumproduct,
     "SUMX2MY2": lambda a, b: sum(
-        x * x - y * y for x, y in zip(flat(a), flat(b), strict=True)
+        x * x - y * y for x, y in strict_zip(flat(a), flat(b))
     ),
     "SUMX2PY2": lambda a, b: sum(
-        x * x + y * y for x, y in zip(flat(a), flat(b), strict=True)
+        x * x + y * y for x, y in strict_zip(flat(a), flat(b))
     ),
-    "SUMXMY2": lambda a, b: sum(
-        (x - y) ** 2 for x, y in zip(flat(a), flat(b), strict=True)
-    ),
+    "SUMXMY2": lambda a, b: sum((x - y) ** 2 for x, y in strict_zip(flat(a), flat(b))),
 }
 for name in [
     *REDUCTIONS,

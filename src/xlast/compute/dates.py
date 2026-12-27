@@ -35,19 +35,19 @@ def datedif(start, end, unit):
         return NUM
     a, b = day(start), day(end)
     months = (b.year - a.year) * 12 + b.month - a.month - (b.day < a.day)
-    match unit.upper():
-        case "Y":
-            return months // 12
-        case "M":
-            return months
-        case "D":
-            return end - start
-        case "YM":
-            return months % 12
-        case "MD":
-            return end - shift(start, months)
-        case "YD":
-            return end - shift(start, months // 12 * 12)
+    unit = unit.upper()
+    if unit == "Y":
+        return months // 12
+    if unit == "M":
+        return months
+    if unit == "D":
+        return end - start
+    if unit == "YM":
+        return months % 12
+    if unit == "MD":
+        return end - shift(start, months)
+    if unit == "YD":
+        return end - shift(start, months // 12 * 12)
     return VALUE
 
 

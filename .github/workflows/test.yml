@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,9 +75,9 @@ jobs:
       - name: Build source distribution and wheel
         run: uv build
 
-      - name: Test the installed wheel
+      - name: Test the installed wheel on Python 3.9
         run: |
-          result=$(uv run --isolated --no-project --with dist/*.whl xlast '{"Data":{"A1":2,"A2":"=A1*3"}}' --compute A2)
+          result=$(uv run --python 3.9 --isolated --no-project --with dist/*.whl xlast '{"Data":{"A1":2,"A2":"=A1*3"}}' --compute A2)
           test "$result" = 6
 
       - name: Upload release distributions

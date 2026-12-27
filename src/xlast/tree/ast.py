@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import typing
 from dataclasses import dataclass, field
 
 from .functions import NATIVE_FUNCTIONS, canonical_name
@@ -18,7 +19,7 @@ class Cell:
     """An A1 reference preserving the spelling and explicit sheet in the formula."""
 
     address: str
-    sheet_name: str | None = field(init=False)
+    sheet_name: typing.Optional[str] = field(init=False)
     column: str = field(init=False)
     row: int = field(init=False)
     column_fixed: bool = field(init=False)
@@ -45,7 +46,7 @@ class Cell:
 
 @dataclass(frozen=True)
 class Number:
-    value: int | float
+    value: typing.Union[int, float]
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,7 @@ class Range:
 
 @dataclass(frozen=True)
 class Union:
-    areas: tuple[Cell | Range, ...]
+    areas: tuple[typing.Union[Cell, Range], ...]
 
 
 @dataclass(frozen=True)
@@ -88,10 +89,10 @@ class MissingArgument:
 class FunctionCall:
     name: str
     arguments: tuple[Expression, ...]
-    receiver: Expression | None = None
+    receiver: typing.Optional[Expression] = None
 
     @property
-    def native_name(self) -> str | None:
+    def native_name(self) -> typing.Optional[str]:
         """Canonical Excel name, or None for a custom function."""
         name = canonical_name(self.name)
         return name if name in NATIVE_FUNCTIONS else None
@@ -130,24 +131,24 @@ class BinaryOperation:
     right: Expression
 
 
-Expression = (
-    Cell
-    | Number
-    | Text
-    | Boolean
-    | ArrayConstant
-    | ErrorLiteral
-    | Range
-    | Union
-    | MissingArgument
-    | FunctionCall
-    | Name
-    | Lambda
-    | Invoke
-    | Negate
-    | Percent
-    | BinaryOperation
-)
+Expression = typing.Union[
+    Cell,
+    Number,
+    Text,
+    Boolean,
+    ArrayConstant,
+    ErrorLiteral,
+    Range,
+    Union,
+    MissingArgument,
+    FunctionCall,
+    Name,
+    Lambda,
+    Invoke,
+    Negate,
+    Percent,
+    BinaryOperation,
+]
 
 
 class Add(BinaryOperation):
