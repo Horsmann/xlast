@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 [2026-12-27]
 
 - Check formula syntax without a workbook using `xlast.check()` or
   `xlast --check '=A1+B1'`. Invalid formulas report the first error and

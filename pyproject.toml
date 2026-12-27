@@ -1,6 +1,6 @@
 [project]
 name = "xlast"
-version = "0.1.0"
+version = "0.1.1"
 description = "Parse and recalculate Excel formulas in pure Python."
 readme = "README.md"
 license = "Apache-2.0"
